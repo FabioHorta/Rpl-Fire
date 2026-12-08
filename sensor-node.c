@@ -5,6 +5,7 @@
 #include "net/ipv6/simple-udp.h"
 #include "sys/node-id.h"
 #include "dev/serial-line.h"
+#include "net/ipv6/uip-ds6-route.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -42,6 +43,7 @@ static uint8_t on_fire;          /* 1 depois de receber "fire" pela porta serie 
 static clock_time_t fire_start;  /* instante em que recebeu "fire" */
 static uint8_t detected;         /* 1 depois de passar o limiar */
 static uint8_t reachable;        /* 1 se o no tem rota para a raiz */
+static uint16_t parent_id;       /* ID do pai preferido no RPL (0 = nenhum) */
 
 /* Estado do alarme */
 static uint8_t alarm_pending;    /* 1 enquanto espera pelo ACK */
@@ -94,6 +96,27 @@ update_color(void)
     printf("#A color=green\n");    /* normal */
   } else {
     printf("#A color=yellow\n");   /* sem rota para a raiz */
+  }
+}
+/*---------------------------------------------------------------------------*/
+/* Pai preferido: o RPL instala-o como rota por omissao. No Cooja o endereco
+   de ligacao repete o ID do no, por isso o ID sai dos dois ultimos bytes.
+   "#L <id> 1" desenha uma seta deste no para o pai (Mote2MoteRelations). */
+static void
+check_parent(void)
+{
+  const uip_ipaddr_t *p = uip_ds6_defrt_choose();
+  uint16_t id = p != NULL ? (p->u8[14] << 8) | p->u8[15] : 0;
+
+  if(id != parent_id) {
+    if(parent_id != 0) {
+      printf("#L %u 0\n", parent_id);
+    }
+    if(id != 0) {
+      printf("#L %u 1\n", id);
+    }
+    parent_id = id;
+    printf("EV PARENT %u\n", id);
   }
 }
 /*---------------------------------------------------------------------------*/
@@ -191,6 +214,7 @@ PROCESS_THREAD(udp_client_process, ev, data)
         printf("EV REACH %u\n", reachable);
         update_color();
       }
+      check_parent();
 
       /* Medicao local a cada segundo: deteta a passagem do limiar */
       temp = read_temperature();
