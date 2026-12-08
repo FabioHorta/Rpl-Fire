@@ -18,7 +18,8 @@
       org.contikios.cooja.contikimote.ContikiMoteType
       <description>root</description>
       <source>[CONTIKI_DIR]/examples/rpl-fire/root-node.c</source>
-      <commands>$(MAKE) -j$(CPUS) root-node.cooja TARGET=cooja</commands>
+      <commands>$(MAKE) TARGET=cooja clean
+$(MAKE) -j$(CPUS) root-node.cooja TARGET=cooja</commands>
       <moteinterface>org.contikios.cooja.interfaces.Position</moteinterface>
       <moteinterface>org.contikios.cooja.interfaces.Battery</moteinterface>
       <moteinterface>org.contikios.cooja.contikimote.interfaces.ContikiVib</moteinterface>
@@ -293,25 +294,9 @@
   <plugin>
     org.contikios.cooja.plugins.ScriptRunner
     <plugin_config>
-      <script>/* Passo 6: frente de fogo.
-   O fogo comeca no sensor mais afastado da raiz (o vale) e alarga-se em
-   circulo a velocidade constante. Quando a frente chega a um sensor, o
-   script envia-lhe "fire" pela porta serie; ARDE_S segundos depois o sensor
-   ardeu e e removido da simulacao. A raiz nunca arde (border router).
-   Opcionalmente, alguns sensores recebem "fog" (nevoeiro) antes do fogo.
-
-   Mede, para cada sensor: se o alarme chegou a raiz e se o ACK voltou
-   antes de o sensor arder, e as latencias. Quando um sensor arde, os filhos
-   dele no RPL ficam orfaos: mede quanto tempo cada um demora a ter pai novo
-   (reconvergencia; resolucao de 1 s, porque o sensor verifica o pai a cada
-   segundo).
-
-   Parametros (preenchidos pelo gen_csc.py com --param):
-     VELOCIDADE  m/s da frente de fogo
-     ARDE_S      segundos entre a chegada do fogo e o sensor arder
-     INICIO_S    instante em que o fogo comeca (depois de a rede convergir)
-     NEVOEIRO    IDs com nevoeiro, separados por virgulas (ou vazio)
-     NEVOEIRO_S  instante em que cai o nevoeiro */
+      <script>
+var FOGO = 1;
+var REPAIR_S = 0;
 var VELOCIDADE = 0.5;
 var ARDE_S = 60;
 var INICIO_S = 180;
@@ -329,9 +314,9 @@ function xy(m) {
 function distancia(a, b) {
   return Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
 }
-function seg(t) { return (t / S).toFixed(1); }
+function seg(t) { return (t / S).toFixed(3); }   
 
-/* Ponto de ignicao: o sensor mais afastado da raiz */
+
 var raiz = xy(sim.getMoteWithID(1));
 var motes = sim.getMotes();
 var ignicao = null, maxRaiz = -1;
@@ -342,19 +327,20 @@ for(var i = 0; i &lt; motes.length; i++) {
   if(d &gt; maxRaiz) { maxRaiz = d; ignicao = xy(m); }
 }
 
-/* Distancia de cada sensor a ignicao; ordem de chegada da frente */
+
 var dist = {};
 var ordem = [];
 var maxDist = 0;
 for(var i = 0; i &lt; motes.length; i++) {
-  var sid = motes[i].getID();   /* nao usar "id": e a variavel do Cooja */
+  var sid = motes[i].getID();   
   if(sid == 1) { continue; }
   dist[sid] = distancia(xy(motes[i]), ignicao);
   if(dist[sid] &gt; maxDist) { maxDist = dist[sid]; }
   ordem.push(sid);
 }
 ordem.sort(function(a, b) { return dist[a] - dist[b]; });
-var FIM_US = (INICIO_S + maxDist / VELOCIDADE + ARDE_S + FOLGA_S) * S;
+var FIM_US = FOGO ? (INICIO_S + maxDist / VELOCIDADE + ARDE_S + FOLGA_S) * S
+                  : (INICIO_S + 600) * S;
 log.log("FOGO ignicao=(" + ignicao[0].toFixed(0) + "," + ignicao[1].toFixed(0)
         + ") velocidade=" + VELOCIDADE + "m/s arde_s=" + ARDE_S
         + " inicio_s=" + INICIO_S + " fim_s=" + seg(FIM_US) + "\n");
@@ -366,11 +352,18 @@ var pai = {};
 var orfaos = {};
 var reconv = [];
 var bad = 0;
+var repairFeito = false;
+var ctrl = {};
+function conta(tipo) {
+  var bin = Math.floor(time / (10 * S)) * 10;
+  if(!(bin in ctrl)) { ctrl[bin] = { dio: 0, dao: 0, daoack: 0, dis: 0 }; }
+  ctrl[bin][tipo]++;
+}
 
 while(true) {
   YIELD();
 
-  /* Nevoeiro */
+  
   if(!nevoeiroFeito &amp;&amp; time &gt;= NEVOEIRO_S * S) {
     for(var i = 0; i &lt; NEVOEIRO.length; i++) {
       write(sim.getMoteWithID(NEVOEIRO[i]), "fog");
@@ -379,8 +372,15 @@ while(true) {
     nevoeiroFeito = true;
   }
 
-  /* Avanco da frente: raio = velocidade x tempo desde o inicio */
-  if(time &gt;= INICIO_S * S) {
+  
+  if(REPAIR_S &gt; 0 &amp;&amp; !repairFeito &amp;&amp; time &gt;= REPAIR_S * S) {
+    write(sim.getMoteWithID(1), "repair");
+    log.log(time + " SCRIPT repair -&gt; raiz\n");
+    repairFeito = true;
+  }
+
+  
+  if(FOGO &amp;&amp; time &gt;= INICIO_S * S) {
     var raio = VELOCIDADE * (time - INICIO_S * S) / S;
     while(proximo &lt; ordem.length &amp;&amp; dist[ordem[proximo]] &lt;= raio) {
       var alvo = ordem[proximo];
@@ -391,7 +391,7 @@ while(true) {
     }
   }
 
-  /* Sensores que ja arderam: remover e marcar os filhos como orfaos */
+  
   for(var n in tFire) {
     if(!(n in tBurn) &amp;&amp; time &gt;= tFire[n] + ARDE_S * S) {
       sim.removeMote(sim.getMoteWithID(parseInt(n)));
@@ -403,7 +403,7 @@ while(true) {
     }
   }
 
-  /* Fim: resumo por sensor e global */
+  
   if(time &gt;= FIM_US) {
     var nSens = ordem.length, nDet = 0, nEntregue = 0, nAck = 0;
     var somaLat = 0, somaLatAck = 0;
@@ -436,7 +436,25 @@ while(true) {
             + " reconv_media_s=" + (reconv.length ? (somaReconv / reconv.length).toFixed(1) : "-")
             + " orfaos_sem_pai=" + semPai
             + " bad=" + bad + "\n");
+    for(var b in ctrl) {
+      log.log("CTRL " + b + " dio=" + ctrl[b].dio + " dao=" + ctrl[b].dao
+              + " daoack=" + ctrl[b].daoack + " dis=" + ctrl[b].dis + "\n");
+    }
     log.testOK();
+  }
+
+  
+  if(msg.indexOf("RPL") &gt;= 0) {
+    var low = msg.toLowerCase();
+    if(low.indexOf("sending a") &gt;= 0 || low.indexOf("sending unicast-dio") &gt;= 0) {
+      if(low.indexOf("dio") &gt;= 0) { conta("dio"); }
+      else if(low.indexOf("dao") &gt;= 0 &amp;&amp; low.indexOf("ack") &gt;= 0) { conta("daoack"); }
+      else if(low.indexOf("dao") &gt;= 0) { conta("dao"); }
+      else if(low.indexOf("dis") &gt;= 0) { conta("dis"); }
+    }
+    if(id == 1 &amp;&amp; low.indexOf("routing links in total") &gt;= 0) {
+      log.log(time + " TABELA " + low.split("links: ")[1].split(" ")[0] + "\n");
+    }
   }
 
   if(!msg.startsWith("EV ")) { continue; }
@@ -451,7 +469,7 @@ while(true) {
     tentativas[id] = c[3];
   } else if(c[1] == "PARENT") {
     pai[id] = c[2];
-    /* Orfao que encontrou um pai novo (vivo): reconvergiu */
+    
     if((id in orfaos) &amp;&amp; c[2] != "0" &amp;&amp; c[2] != orfaos[id].morto) {
       var dt = (time - orfaos[id].t) / S;
       reconv.push(dt);

@@ -43,7 +43,7 @@ function xy(m) {
 function distancia(a, b) {
   return Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
 }
-function seg(t) { return (t / S).toFixed(1); }
+function seg(t) { return (t / S).toFixed(3); }   /* resolucao de 1 ms */
 
 /* Ponto de ignicao: o sensor mais afastado da raiz */
 var raiz = xy(sim.getMoteWithID(1));

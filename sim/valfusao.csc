@@ -18,7 +18,8 @@
       org.contikios.cooja.contikimote.ContikiMoteType
       <description>root</description>
       <source>[CONTIKI_DIR]/examples/rpl-fire/root-node.c</source>
-      <commands>$(MAKE) -j$(CPUS) root-node.cooja TARGET=cooja</commands>
+      <commands>$(MAKE) TARGET=cooja clean
+$(MAKE) -j$(CPUS) root-node.cooja TARGET=cooja</commands>
       <moteinterface>org.contikios.cooja.interfaces.Position</moteinterface>
       <moteinterface>org.contikios.cooja.interfaces.Battery</moteinterface>
       <moteinterface>org.contikios.cooja.contikimote.interfaces.ContikiVib</moteinterface>
@@ -38,7 +39,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="0.0" y="45.0" />
+          <pos x="0.0" y="45.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -70,7 +71,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="30.0" y="0.0" />
+          <pos x="30.0" y="0.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -80,7 +81,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="30.0" y="30.0" />
+          <pos x="30.0" y="30.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -90,7 +91,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="30.0" y="60.0" />
+          <pos x="30.0" y="60.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -100,7 +101,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="30.0" y="90.0" />
+          <pos x="30.0" y="90.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -110,7 +111,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="60.0" y="0.0" />
+          <pos x="60.0" y="0.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -120,7 +121,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="60.0" y="30.0" />
+          <pos x="60.0" y="30.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -130,7 +131,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="60.0" y="60.0" />
+          <pos x="60.0" y="60.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -140,7 +141,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="60.0" y="90.0" />
+          <pos x="60.0" y="90.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -150,7 +151,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="90.0" y="0.0" />
+          <pos x="90.0" y="0.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -160,7 +161,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="90.0" y="30.0" />
+          <pos x="90.0" y="30.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -170,7 +171,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="90.0" y="60.0" />
+          <pos x="90.0" y="60.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -180,7 +181,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="90.0" y="90.0" />
+          <pos x="90.0" y="90.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -190,7 +191,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="120.0" y="0.0" />
+          <pos x="120.0" y="0.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -200,7 +201,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="120.0" y="30.0" />
+          <pos x="120.0" y="30.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -210,7 +211,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="120.0" y="60.0" />
+          <pos x="120.0" y="60.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -220,7 +221,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="120.0" y="90.0" />
+          <pos x="120.0" y="90.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -230,7 +231,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="150.0" y="0.0" />
+          <pos x="150.0" y="0.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -240,7 +241,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="150.0" y="30.0" />
+          <pos x="150.0" y="30.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -250,7 +251,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="150.0" y="60.0" />
+          <pos x="150.0" y="60.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -260,7 +261,7 @@
       <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="150.0" y="90.0" />
+          <pos x="150.0" y="90.0" z="0.0" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -277,9 +278,9 @@
       <skin>org.contikios.cooja.plugins.skins.UDGMVisualizerSkin</skin>
       <skin>org.contikios.cooja.plugins.skins.TrafficVisualizerSkin</skin>
       <skin>org.contikios.cooja.plugins.skins.AttributeVisualizerSkin</skin>
-      <viewport>4.3333 0.0 0.0 4.3333 60.0 95.0</viewport>
+      <viewport>6.8889 0.0 0.0 6.8889 70.0 50.0</viewport>
     </plugin_config>
-    <bounds x="0" y="0" height="620" width="900" z="1" />
+    <bounds x="0" y="0" height="820" width="1250" z="1" />
   </plugin>
   <plugin>
     org.contikios.cooja.plugins.LogListener
@@ -288,15 +289,12 @@
       <formatted_time />
       <coloring />
     </plugin_config>
-    <bounds x="900" y="0" height="620" width="700" z="2" />
+    <bounds x="1250" y="0" height="820" width="650" z="2" />
   </plugin>
   <plugin>
     org.contikios.cooja.plugins.ScriptRunner
     <plugin_config>
-      <script>/* Validacao da fusao de sensores (temperatura + fumo + humidade).
-   Nevoeiro nos nos 6, 7 e 10: o sensor de fumo dispara (EV SMOKE), mas a
-   fusao nao pode dar alarme. Fogo nos nos 12 e 20, e depois no no 7, que
-   ja tem nevoeiro: a fusao tem de dar alarme e o ACK tem de voltar. */
+      <script>
 var DURACAO_US = 300000000;
 var EVENTOS = [ [120000000, 6, "fog"], [120000000, 7, "fog"], [120000000, 10, "fog"],
                 [150000000, 12, "fire"], [180000000, 20, "fire"], [210000000, 7, "fire"] ];
@@ -351,6 +349,6 @@ while(true) {
 </script>
       <active>true</active>
     </plugin_config>
-    <bounds x="0" y="620" height="300" width="1600" z="3" />
+    <bounds x="0" y="820" height="260" width="1900" z="3" />
   </plugin>
 </simconf>
