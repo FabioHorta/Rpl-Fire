@@ -256,6 +256,10 @@ def main():
     a = p.parse_args()
 
     script = fill_params(Path(a.script).read_text(), a.param)
+    # O Cooja retira os comentários /* */ com uma expressao regular recursiva
+    # que rebenta a pilha (StackOverflowError) com comentarios longos; por
+    # isso retiramo-los aqui. O ficheiro .js continua comentado.
+    script = re.sub(r"/\*.*?\*/", "", script, flags=re.S)
     # O parser do Cooja apaga tudo depois de "//" numa linha
     for n, line in enumerate(script.splitlines(), 1):
         if "//" in line:

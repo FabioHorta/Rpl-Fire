@@ -13,6 +13,11 @@ endif
 ifeq ($(OF),of0fixo)
   CFLAGS += -DRPL_FIRE_OF0=1 -DRPL_FIRE_OF0_FIXO=1
 endif
+# make TARGET=cooja SAIR=60 -> o no desiste da DAG 60 s depois de perder o pai
+#                             (por omissao 5 min; so RPL Lite)
+ifneq ($(SAIR),)
+  CFLAGS += -DRPL_CONF_DELAY_BEFORE_LEAVING="($(SAIR)*CLOCK_SECOND)"
+endif
 ifeq ($(MOP),storing)
   MAKE_ROUTING = MAKE_ROUTING_RPL_CLASSIC
   CFLAGS += -DRPL_FIRE_STORING=1

@@ -31,6 +31,7 @@
 #include "net/routing/routing.h"
 #include "net/netstack.h"
 #include "net/ipv6/simple-udp.h"
+#include "dev/serial-line.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -100,6 +101,16 @@ PROCESS_THREAD(udp_server_process, ev, data)
   /* Initialize UDP connection */
   simple_udp_register(&udp_conn, UDP_SERVER_PORT, NULL,
                       UDP_CLIENT_PORT, udp_rx_callback);
+
+  /* Comando "repair" pela porta serie (script do Cooja): reparacao global
+     do RPL. A raiz incrementa a versao da DODAG e a arvore reconstroi-se. */
+  while(1) {
+    PROCESS_WAIT_EVENT_UNTIL(ev == serial_line_event_message);
+    if(data != NULL && strcmp((char *)data, "repair") == 0) {
+      printf("EV REPAIR\n");
+      NETSTACK_ROUTING.global_repair("serial");
+    }
+  }
 
   PROCESS_END();
 }

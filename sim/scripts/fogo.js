@@ -11,12 +11,21 @@
    (reconvergencia; resolucao de 1 s, porque o sensor verifica o pai a cada
    segundo).
 
+   Tambem conta as mensagens de controlo do RPL (DIO, DAO, DAO-ACK, DIS) em
+   intervalos de 10 s (linhas CTRL), para ver o Trickle a reiniciar quando a
+   topologia muda, e o tamanho da tabela de rotas da raiz em non-storing
+   (linhas TABELA).
+
    Parametros (preenchidos pelo gen_csc.py com --param):
+     FOGO        1 = frente de fogo; 0 = referencia sem fogo (600 s depois do inicio)
+     REPAIR_S    instante da reparacao global pedida a raiz (0 = nenhuma)
      VELOCIDADE  m/s da frente de fogo
      ARDE_S      segundos entre a chegada do fogo e o sensor arder
      INICIO_S    instante em que o fogo comeca (depois de a rede convergir)
      NEVOEIRO    IDs com nevoeiro, separados por virgulas (ou vazio)
      NEVOEIRO_S  instante em que cai o nevoeiro */
+var FOGO = {{FOGO}};
+var REPAIR_S = {{REPAIR_S}};
 var VELOCIDADE = {{VELOCIDADE}};
 var ARDE_S = {{ARDE_S}};
 var INICIO_S = {{INICIO_S}};
@@ -59,7 +68,8 @@ for(var i = 0; i < motes.length; i++) {
   ordem.push(sid);
 }
 ordem.sort(function(a, b) { return dist[a] - dist[b]; });
-var FIM_US = (INICIO_S + maxDist / VELOCIDADE + ARDE_S + FOLGA_S) * S;
+var FIM_US = FOGO ? (INICIO_S + maxDist / VELOCIDADE + ARDE_S + FOLGA_S) * S
+                  : (INICIO_S + 600) * S;
 log.log("FOGO ignicao=(" + ignicao[0].toFixed(0) + "," + ignicao[1].toFixed(0)
         + ") velocidade=" + VELOCIDADE + "m/s arde_s=" + ARDE_S
         + " inicio_s=" + INICIO_S + " fim_s=" + seg(FIM_US) + "\n");
@@ -71,6 +81,13 @@ var pai = {};
 var orfaos = {};
 var reconv = [];
 var bad = 0;
+var repairFeito = false;
+var ctrl = {};
+function conta(tipo) {
+  var bin = Math.floor(time / (10 * S)) * 10;
+  if(!(bin in ctrl)) { ctrl[bin] = { dio: 0, dao: 0, daoack: 0, dis: 0 }; }
+  ctrl[bin][tipo]++;
+}
 
 while(true) {
   YIELD();
@@ -84,8 +101,15 @@ while(true) {
     nevoeiroFeito = true;
   }
 
+  /* Reparacao global pedida a raiz */
+  if(REPAIR_S > 0 && !repairFeito && time >= REPAIR_S * S) {
+    write(sim.getMoteWithID(1), "repair");
+    log.log(time + " SCRIPT repair -> raiz\n");
+    repairFeito = true;
+  }
+
   /* Avanco da frente: raio = velocidade x tempo desde o inicio */
-  if(time >= INICIO_S * S) {
+  if(FOGO && time >= INICIO_S * S) {
     var raio = VELOCIDADE * (time - INICIO_S * S) / S;
     while(proximo < ordem.length && dist[ordem[proximo]] <= raio) {
       var alvo = ordem[proximo];
@@ -141,7 +165,26 @@ while(true) {
             + " reconv_media_s=" + (reconv.length ? (somaReconv / reconv.length).toFixed(1) : "-")
             + " orfaos_sem_pai=" + semPai
             + " bad=" + bad + "\n");
+    for(var b in ctrl) {
+      log.log("CTRL " + b + " dio=" + ctrl[b].dio + " dao=" + ctrl[b].dao
+              + " daoack=" + ctrl[b].daoack + " dis=" + ctrl[b].dis + "\n");
+    }
     log.testOK();
+  }
+
+  /* Mensagens de controlo do RPL (RPL Lite e Classic escrevem de forma
+     ligeiramente diferente; comparar em minusculas) */
+  if(msg.indexOf("RPL") >= 0) {
+    var low = msg.toLowerCase();
+    if(low.indexOf("sending a") >= 0 || low.indexOf("sending unicast-dio") >= 0) {
+      if(low.indexOf("dio") >= 0) { conta("dio"); }
+      else if(low.indexOf("dao") >= 0 && low.indexOf("ack") >= 0) { conta("daoack"); }
+      else if(low.indexOf("dao") >= 0) { conta("dao"); }
+      else if(low.indexOf("dis") >= 0) { conta("dis"); }
+    }
+    if(id == 1 && low.indexOf("routing links in total") >= 0) {
+      log.log(time + " TABELA " + low.split("links: ")[1].split(" ")[0] + "\n");
+    }
   }
 
   if(!msg.startsWith("EV ")) { continue; }
