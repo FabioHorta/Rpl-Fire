@@ -19,19 +19,37 @@
 /* Intervalo entre leituras periodicas */
 #define READING_INTERVAL  (30 * CLOCK_SECOND)
 
-/* Temperatura ambiente simulada, em decimas de grau Celsius */
-#define TEMP_BASE_DC      180
-#define TEMP_NOISE_DC     5
-
 /* O sensor mede a cada segundo, mas so envia leituras de 30 em 30 s */
 #define SAMPLE_INTERVAL   (CLOCK_SECOND)
 
-/* Limiar de detecao de fogo: 50,0 C */
-#define TEMP_THRESHOLD_DC 500
+/* Tres sensores simulados por no:
+   - temperatura, em decimas de grau Celsius;
+   - fumo (sensor otico), em % de obscurecimento;
+   - humidade relativa, em %.
+   O sensor otico de fumo tambem dispara com nevoeiro (as goticulas dispersam
+   a luz como o fumo); a temperatura e a humidade distinguem os dois casos. */
+#define TEMP_BASE_DC      180   /* 18,0 C */
+#define TEMP_NOISE_DC     5
+#define TEMP_FOG_DC       (-20) /* o nevoeiro arrefece 2,0 C */
+#define SMOKE_NOISE_PCT   2
+#define SMOKE_FOG_PCT     40    /* obscurecimento causado pelo nevoeiro */
+#define HUM_BASE_PCT      60
+#define HUM_FOG_PCT       97
+#define HUM_NOISE_PCT     2
 
-/* Efeito do fogo: +2,0 C por segundo, ate +60,0 C */
-#define FIRE_RISE_DC_PER_S  20
+/* Efeito do fogo por segundo desde que chegou ao no, com limites */
+#define FIRE_RISE_DC_PER_S  20  /* +2,0 C/s ate +60,0 C */
 #define FIRE_MAX_RISE_DC    600
+#define FIRE_SMOKE_PCT_PER_S 5  /* +5 %/s ate 80 % */
+#define FIRE_MAX_SMOKE_PCT   80
+#define FIRE_DRY_PCT_PER_S   1  /* -1 %/s ate 15 % */
+#define FIRE_MIN_HUM_PCT     15
+
+/* Limiares e regra de fusao:
+   alarme = fumo E (temperatura alta OU humidade baixa) */
+#define TEMP_THRESHOLD_DC 500   /* 50,0 C */
+#define SMOKE_THRESHOLD_PCT 20
+#define HUM_THRESHOLD_PCT 35
 
 /* Retransmissao do alarme: comeca em 2 s e duplica ate 16 s */
 #define ALARM_RETX_MIN    (2 * CLOCK_SECOND)
@@ -39,9 +57,18 @@
 
 static struct simple_udp_connection udp_conn;
 
+/* Uma medicao dos tres sensores */
+struct reading {
+  int temp;       /* decimas de grau Celsius */
+  int smoke;      /* % de obscurecimento */
+  int hum;        /* % de humidade relativa */
+};
+
 static uint8_t on_fire;          /* 1 depois de receber "fire" pela porta serie */
 static clock_time_t fire_start;  /* instante em que recebeu "fire" */
-static uint8_t detected;         /* 1 depois de passar o limiar */
+static uint8_t in_fog;           /* 1 depois de receber "fog" pela porta serie */
+static uint8_t smoke_seen;       /* 1 depois de o sensor de fumo passar o limiar */
+static uint8_t detected;         /* 1 depois de a fusao confirmar fogo */
 static uint8_t reachable;        /* 1 se o no tem rota para a raiz */
 static uint16_t parent_id;       /* ID do pai preferido no RPL (0 = nenhum) */
 
@@ -50,39 +77,70 @@ static uint8_t alarm_pending;    /* 1 enquanto espera pelo ACK */
 static uint8_t alarm_acked;      /* 1 depois de receber o ACK */
 static unsigned alarm_seq;       /* numero de sequencia do alarme */
 static unsigned alarm_attempts;  /* envios feitos deste alarme */
-static int alarm_temp;           /* temperatura no momento da detecao */
+static struct reading alarm_reading; /* medicao no momento da detecao */
 static clock_time_t retx_interval;
 static struct etimer alarm_timer;
 
 /*---------------------------------------------------------------------------*/
-/* Temperatura simulada: base + ruido uniforme em [-TEMP_NOISE_DC, +TEMP_NOISE_DC],
-   mais a subida provocada pelo fogo, se o no estiver a arder */
+/* Ruido uniforme em [-max, +max] */
 static int
-read_temperature(void)
+noise(int max)
 {
-  int temp;
-  long rise;
+  return (int)(random_rand() % (2 * max + 1)) - max;
+}
 
-  temp = TEMP_BASE_DC
-         + (int)(random_rand() % (2 * TEMP_NOISE_DC + 1)) - TEMP_NOISE_DC;
+/* Le os tres sensores simulados: valor de base (com ou sem nevoeiro),
+   mais ruido, mais o efeito do fogo se o no estiver a arder */
+static void
+read_sensors(struct reading *r)
+{
+  long secs;
+
+  r->temp = TEMP_BASE_DC + (in_fog ? TEMP_FOG_DC : 0) + noise(TEMP_NOISE_DC);
+  r->smoke = (in_fog ? SMOKE_FOG_PCT : SMOKE_NOISE_PCT) + noise(SMOKE_NOISE_PCT);
+  r->hum = (in_fog ? HUM_FOG_PCT : HUM_BASE_PCT) + noise(HUM_NOISE_PCT);
 
   if(on_fire) {
-    rise = (long)((clock_time() - fire_start) / CLOCK_SECOND) * FIRE_RISE_DC_PER_S;
-    if(rise > FIRE_MAX_RISE_DC) {
-      rise = FIRE_MAX_RISE_DC;
+    secs = (long)((clock_time() - fire_start) / CLOCK_SECOND);
+    r->temp += (int)(secs * FIRE_RISE_DC_PER_S < FIRE_MAX_RISE_DC ?
+                     secs * FIRE_RISE_DC_PER_S : FIRE_MAX_RISE_DC);
+    r->smoke += (int)(secs * FIRE_SMOKE_PCT_PER_S < FIRE_MAX_SMOKE_PCT ?
+                      secs * FIRE_SMOKE_PCT_PER_S : FIRE_MAX_SMOKE_PCT);
+    r->hum -= (int)(secs * FIRE_DRY_PCT_PER_S);
+    if(r->hum < FIRE_MIN_HUM_PCT) {
+      r->hum = FIRE_MIN_HUM_PCT;
     }
-    temp += (int)rise;
   }
-  return temp;
+
+  /* Limites fisicos */
+  if(r->smoke < 0) {
+    r->smoke = 0;
+  } else if(r->smoke > 100) {
+    r->smoke = 100;
+  }
+  if(r->hum > 100) {
+    r->hum = 100;
+  }
+}
+
+/* Regra de fusao: o fumo sozinho pode ser nevoeiro; so e fogo se tambem
+   houver calor ou ar seco */
+static int
+fusion_says_fire(const struct reading *r)
+{
+  return r->smoke >= SMOKE_THRESHOLD_PCT &&
+         (r->temp >= TEMP_THRESHOLD_DC || r->hum <= HUM_THRESHOLD_PCT);
 }
 /*---------------------------------------------------------------------------*/
 /* Visualizacao no Cooja: as linhas "#A ..." sao lidas pela interface
    MoteAttributes. "color=" muda a cor do no; os outros atributos aparecem
    escritos por baixo do no. */
 static void
-show_temperature(int temp)
+show_reading(const struct reading *r)
 {
-  printf("#A temp=%d.%dC\n", temp / 10, temp % 10);
+  printf("#A temp=%d.%dC\n", r->temp / 10, r->temp % 10);
+  printf("#A fumo=%d%%\n", r->smoke);
+  printf("#A hum=%d%%\n", r->hum);
 }
 
 static void
@@ -92,6 +150,8 @@ update_color(void)
     printf("#A color=red\n");      /* alarme confirmado pela raiz */
   } else if(alarm_pending) {
     printf("#A color=orange\n");   /* alarme enviado, a espera do ACK */
+  } else if(in_fog) {
+    printf("#A color=gray\n");     /* nevoeiro: fumo sem fogo, sem alarme */
   } else if(reachable) {
     printf("#A color=green\n");    /* normal */
   } else {
@@ -124,12 +184,13 @@ check_parent(void)
 static void
 send_alarm(void)
 {
-  static char str[32];
+  static char str[40];
   uip_ipaddr_t dest_ipaddr;
 
   if(NETSTACK_ROUTING.node_is_reachable() &&
      NETSTACK_ROUTING.get_root_ipaddr(&dest_ipaddr)) {
-    snprintf(str, sizeof(str), "A %u %u %d", node_id, alarm_seq, alarm_temp);
+    snprintf(str, sizeof(str), "A %u %u %d %d %d", node_id, alarm_seq,
+             alarm_reading.temp, alarm_reading.smoke, alarm_reading.hum);
     simple_udp_sendto(&udp_conn, str, strlen(str), &dest_ipaddr);
     alarm_attempts++;
     printf("EV TXA %u %u\n", alarm_seq, alarm_attempts);
@@ -181,10 +242,10 @@ PROCESS_THREAD(udp_client_process, ev, data)
 {
   static struct etimer periodic_timer;
   static struct etimer sample_timer;
-  static char str[32];
+  static char str[40];
   static unsigned seq;
   uip_ipaddr_t dest_ipaddr;
-  int temp;
+  struct reading r;
 
   PROCESS_BEGIN();
 
@@ -207,6 +268,15 @@ PROCESS_THREAD(udp_client_process, ev, data)
         printf("EV FIRE\n");
       }
 
+    } else if(ev == serial_line_event_message && data != NULL &&
+              strcmp((char *)data, "fog") == 0) {
+      /* Nevoeiro neste no: o sensor de fumo dispara, mas nao e fogo */
+      if(!in_fog) {
+        in_fog = 1;
+        printf("EV FOG\n");
+        update_color();
+      }
+
     } else if(ev == PROCESS_EVENT_TIMER && data == &sample_timer) {
       /* Entrada/saida do DODAG: muda a cor e regista no log */
       if(NETSTACK_ROUTING.node_is_reachable() != reachable) {
@@ -216,17 +286,26 @@ PROCESS_THREAD(udp_client_process, ev, data)
       }
       check_parent();
 
-      /* Medicao local a cada segundo: deteta a passagem do limiar */
-      temp = read_temperature();
-      if(on_fire) {
-        show_temperature(temp);
+      /* Medicao local a cada segundo */
+      read_sensors(&r);
+      if(on_fire || in_fog) {
+        show_reading(&r);
       }
-      if(!detected && temp >= TEMP_THRESHOLD_DC) {
+
+      /* Um detetor so de fumo daria alarme aqui (conta os alarmes falsos
+         que a fusao evita) */
+      if(!smoke_seen && r.smoke >= SMOKE_THRESHOLD_PCT) {
+        smoke_seen = 1;
+        printf("EV SMOKE %d %d %d\n", r.temp, r.smoke, r.hum);
+      }
+
+      /* Fusao dos tres sensores: so aqui se confirma o fogo */
+      if(!detected && fusion_says_fire(&r)) {
         detected = 1;
-        printf("EV DETECT %d\n", temp);
+        printf("EV DETECT %d %d %d\n", r.temp, r.smoke, r.hum);
         /* Inicia o alarme: envia ja e retransmite ate receber o ACK */
         alarm_pending = 1;
-        alarm_temp = temp;
+        alarm_reading = r;
         alarm_attempts = 0;
         retx_interval = ALARM_RETX_MIN;
         update_color();
@@ -244,11 +323,12 @@ PROCESS_THREAD(udp_client_process, ev, data)
       /* So envia depois de o no ter entrado no DODAG */
       if(NETSTACK_ROUTING.node_is_reachable() &&
           NETSTACK_ROUTING.get_root_ipaddr(&dest_ipaddr)) {
-        temp = read_temperature();
-        snprintf(str, sizeof(str), "D %u %u %d", node_id, seq, temp);
+        read_sensors(&r);
+        snprintf(str, sizeof(str), "D %u %u %d %d %d", node_id, seq,
+                 r.temp, r.smoke, r.hum);
         simple_udp_sendto(&udp_conn, str, strlen(str), &dest_ipaddr);
-        printf("EV TXD %u %d\n", seq, temp);
-        show_temperature(temp);
+        printf("EV TXD %u %d %d %d\n", seq, r.temp, r.smoke, r.hum);
+        show_reading(&r);
         seq++;
       } else {
         LOG_INFO("Not reachable yet\n");

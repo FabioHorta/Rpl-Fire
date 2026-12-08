@@ -58,7 +58,7 @@ udp_rx_callback(struct simple_udp_connection *c,
   char buf[48];
   char type;
   unsigned id, seq;
-  int temp;
+  int temp, smoke, hum;
   uint16_t n;
   /* O pacote ainda esta no uip_buf: cada salto decrementou o hop limit */
   unsigned hops = UIP_TTL - UIP_IP_BUF->ttl + 1;
@@ -68,16 +68,16 @@ udp_rx_callback(struct simple_udp_connection *c,
   memcpy(buf, data, n);
   buf[n] = '\0';
 
-  /* Formato: "D <id> <seq> <temp_dC>" ou "A <id> <seq> <temp_dC>" */
-  if(sscanf(buf, "%c %u %u %d", &type, &id, &seq, &temp) != 4) {
+  /* Formato: "D|A <id> <seq> <temp_dC> <fumo_%> <humidade_%>" */
+  if(sscanf(buf, "%c %u %u %d %d %d", &type, &id, &seq, &temp, &smoke, &hum) != 6) {
     printf("EV BAD\n");
     return;
   }
 
   if(type == 'D') {
-    printf("EV RXD %u %u %u %d\n", id, seq, hops, temp);
+    printf("EV RXD %u %u %u %d %d %d\n", id, seq, hops, temp, smoke, hum);
   } else if(type == 'A') {
-    printf("EV RXA %u %u %u %d\n", id, seq, hops, temp);
+    printf("EV RXA %u %u %u %d %d %d\n", id, seq, hops, temp, smoke, hum);
     /* ACK a todas as copias: o ACK anterior pode ter-se perdido */
     snprintf(buf, sizeof(buf), "K %u", seq);
     simple_udp_sendto(&udp_conn, buf, strlen(buf), sender_addr);
