@@ -1,0 +1,5 @@
+build/
+*.pcap
+*.testlog
+COOJA.log
+results/raw/
