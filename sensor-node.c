@@ -32,11 +32,25 @@
 #define FIRE_RISE_DC_PER_S  20
 #define FIRE_MAX_RISE_DC    600
 
+/* Retransmissao do alarme: comeca em 2 s e duplica ate 16 s */
+#define ALARM_RETX_MIN    (2 * CLOCK_SECOND)
+#define ALARM_RETX_MAX    (16 * CLOCK_SECOND)
+
 static struct simple_udp_connection udp_conn;
 
 static uint8_t on_fire;          /* 1 depois de receber "fire" pela porta serie */
 static clock_time_t fire_start;  /* instante em que recebeu "fire" */
 static uint8_t detected;         /* 1 depois de passar o limiar */
+static uint8_t reachable;        /* 1 se o no tem rota para a raiz */
+
+/* Estado do alarme */
+static uint8_t alarm_pending;    /* 1 enquanto espera pelo ACK */
+static uint8_t alarm_acked;      /* 1 depois de receber o ACK */
+static unsigned alarm_seq;       /* numero de sequencia do alarme */
+static unsigned alarm_attempts;  /* envios feitos deste alarme */
+static int alarm_temp;           /* temperatura no momento da detecao */
+static clock_time_t retx_interval;
+static struct etimer alarm_timer;
 
 /*---------------------------------------------------------------------------*/
 /* Temperatura simulada: base + ruido uniforme em [-TEMP_NOISE_DC, +TEMP_NOISE_DC],
@@ -59,6 +73,54 @@ read_temperature(void)
   }
   return temp;
 }
+/*---------------------------------------------------------------------------*/
+/* Visualizacao no Cooja: as linhas "#A ..." sao lidas pela interface
+   MoteAttributes. "color=" muda a cor do no; os outros atributos aparecem
+   escritos por baixo do no. */
+static void
+show_temperature(int temp)
+{
+  printf("#A temp=%d.%dC\n", temp / 10, temp % 10);
+}
+
+static void
+update_color(void)
+{
+  if(alarm_acked) {
+    printf("#A color=red\n");      /* alarme confirmado pela raiz */
+  } else if(alarm_pending) {
+    printf("#A color=orange\n");   /* alarme enviado, a espera do ACK */
+  } else if(reachable) {
+    printf("#A color=green\n");    /* normal */
+  } else {
+    printf("#A color=yellow\n");   /* sem rota para a raiz */
+  }
+}
+/*---------------------------------------------------------------------------*/
+/* Envia (ou reenvia) o alarme e agenda a proxima tentativa */
+static void
+send_alarm(void)
+{
+  static char str[32];
+  uip_ipaddr_t dest_ipaddr;
+
+  if(NETSTACK_ROUTING.node_is_reachable() &&
+     NETSTACK_ROUTING.get_root_ipaddr(&dest_ipaddr)) {
+    snprintf(str, sizeof(str), "A %u %u %d", node_id, alarm_seq, alarm_temp);
+    simple_udp_sendto(&udp_conn, str, strlen(str), &dest_ipaddr);
+    alarm_attempts++;
+    printf("EV TXA %u %u\n", alarm_seq, alarm_attempts);
+  } else {
+    /* Sem rota: nao envia agora, tenta outra vez no proximo intervalo */
+    printf("EV NOROUTE %u\n", alarm_seq);
+  }
+
+  etimer_set(&alarm_timer, retx_interval);
+  retx_interval = retx_interval * 2;
+  if(retx_interval > ALARM_RETX_MAX) {
+    retx_interval = ALARM_RETX_MAX;
+  }
+}
 
 /*---------------------------------------------------------------------------*/
 PROCESS(udp_client_process, "UDP client");
@@ -73,7 +135,23 @@ udp_rx_callback(struct simple_udp_connection *c,
          const uint8_t *data,
          uint16_t datalen)
 {
-  /* Os ACK dos alarmes ("K <seq>") sao tratados no passo 4c */
+  char buf[16];
+  unsigned seq;
+  uint16_t n;
+
+  /* Os dados nao terminam em '\0': copiar para um buffer local */
+  n = datalen < sizeof(buf) - 1 ? datalen : sizeof(buf) - 1;
+  memcpy(buf, data, n);
+  buf[n] = '\0';
+
+  /* ACK do alarme: "K <seq>" */
+  if(sscanf(buf, "K %u", &seq) == 1 && alarm_pending && seq == alarm_seq) {
+    alarm_pending = 0;
+    alarm_acked = 1;
+    etimer_stop(&alarm_timer);
+    printf("EV ACK %u %u\n", seq, alarm_attempts);
+    update_color();
+  }
 }
 /*---------------------------------------------------------------------------*/
 PROCESS_THREAD(udp_client_process, ev, data)
@@ -91,6 +169,7 @@ PROCESS_THREAD(udp_client_process, ev, data)
                       UDP_SERVER_PORT, udp_rx_callback);
 
   /* Primeiro envio num instante aleatorio, para os sensores nao sincronizarem */
+  update_color();
   etimer_set(&periodic_timer, random_rand() % READING_INTERVAL);
   etimer_set(&sample_timer, SAMPLE_INTERVAL);
   while(1) {
@@ -106,13 +185,36 @@ PROCESS_THREAD(udp_client_process, ev, data)
       }
 
     } else if(ev == PROCESS_EVENT_TIMER && data == &sample_timer) {
+      /* Entrada/saida do DODAG: muda a cor e regista no log */
+      if(NETSTACK_ROUTING.node_is_reachable() != reachable) {
+        reachable = NETSTACK_ROUTING.node_is_reachable();
+        printf("EV REACH %u\n", reachable);
+        update_color();
+      }
+
       /* Medicao local a cada segundo: deteta a passagem do limiar */
       temp = read_temperature();
+      if(on_fire) {
+        show_temperature(temp);
+      }
       if(!detected && temp >= TEMP_THRESHOLD_DC) {
         detected = 1;
         printf("EV DETECT %d\n", temp);
+        /* Inicia o alarme: envia ja e retransmite ate receber o ACK */
+        alarm_pending = 1;
+        alarm_temp = temp;
+        alarm_attempts = 0;
+        retx_interval = ALARM_RETX_MIN;
+        update_color();
+        send_alarm();
       }
       etimer_reset(&sample_timer);
+
+    } else if(ev == PROCESS_EVENT_TIMER && data == &alarm_timer) {
+      /* Passou o intervalo sem ACK: retransmite */
+      if(alarm_pending) {
+        send_alarm();
+      }
 
     } else if(ev == PROCESS_EVENT_TIMER && data == &periodic_timer) {
       /* So envia depois de o no ter entrado no DODAG */
@@ -122,6 +224,7 @@ PROCESS_THREAD(udp_client_process, ev, data)
         snprintf(str, sizeof(str), "D %u %u %d", node_id, seq, temp);
         simple_udp_sendto(&udp_conn, str, strlen(str), &dest_ipaddr);
         printf("EV TXD %u %d\n", seq, temp);
+        show_temperature(temp);
         seq++;
       } else {
         LOG_INFO("Not reachable yet\n");
