@@ -1,0 +1,13 @@
+# Topologia em losango para os cenarios de reparacao (alcance 50 m).
+#
+#              (2) P1
+#            /       \
+#   (1) raiz           (4) C      o sensor C tem dois pais possiveis,
+#            \       /             P1 e P2; a raiz nao chega a C (75 m)
+#              (3) P2              e P1 nao chega a P2 (51 m)
+#
+# id   x     y
+1      0     0
+2     35    25
+3     35   -26
+4     75     0

@@ -73,15 +73,19 @@ def mote_xml(mote_id, x, y, z=0.0):
 """
 
 
-def motetype_xml(description, source, target, motes, make_args):
+def motetype_xml(description, source, target, motes, make_args, clean=False):
     interfaces = "".join(f"      <moteinterface>{i}</moteinterface>\n"
                          for i in MOTE_INTERFACES)
     extra = (" " + make_args) if make_args else ""
+    # clean: as variantes (OF, MOP) mudam a configuracao; nao reaproveitar
+    # objetos compilados com outra variante
+    commands = (f"$(MAKE) TARGET=cooja clean\n" if clean else "") + \
+        f"$(MAKE) -j$(CPUS) {target} TARGET=cooja{extra}"
     return f"""    <motetype>
       org.contikios.cooja.contikimote.ContikiMoteType
       <description>{description}</description>
       <source>[CONTIKI_DIR]/examples/rpl-fire/{source}</source>
-      <commands>$(MAKE) -j$(CPUS) {target} TARGET=cooja{extra}</commands>
+      <commands>{commands}</commands>
 {interfaces}{"".join(motes)}    </motetype>
 """
 
@@ -119,6 +123,25 @@ def layout_serra(rows, cols, spacing, jitter, height, rng):
             sensors.append((next_id, x, y, z))
             next_id += 1
     root = (1, root_x, root_y, height)
+    return root, sensors
+
+
+def layout_file(path):
+    """Posicoes lidas de um ficheiro: uma linha "id x y [z]" por no; o no 1 e
+    a raiz. Linhas vazias e comecadas por # sao ignoradas."""
+    root, sensors = None, []
+    for line in Path(path).read_text().splitlines():
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        f = line.split()
+        node = (int(f[0]), float(f[1]), float(f[2]), float(f[3]) if len(f) > 3 else 0.0)
+        if node[0] == 1:
+            root = node
+        else:
+            sensors.append(node)
+    if root is None:
+        sys.exit(f"{path}: falta a raiz (no 1)")
     return root, sensors
 
 
@@ -203,8 +226,9 @@ def fill_params(script, params):
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--layout", choices=["grelha", "serra"], default="grelha",
-                   help="grelha regular ou encosta irregular com altitude")
+    p.add_argument("--layout", choices=["grelha", "serra", "ficheiro"], default="grelha",
+                   help="grelha regular, encosta irregular com altitude, ou posicoes de --positions")
+    p.add_argument("--positions", help="ficheiro com as posicoes (--layout ficheiro)")
     p.add_argument("--rows", type=int, default=4, help="linhas de sensores")
     p.add_argument("--cols", type=int, default=5, help="colunas de sensores")
     p.add_argument("--spacing", type=float, default=30.0,
@@ -223,7 +247,7 @@ def main():
                    help="success_ratio_rx do UDGM (probabilidade no limite do alcance)")
     p.add_argument("--seed", type=int, default=1, help="semente aleatoria da simulacao")
     p.add_argument("--make-args", default="",
-                   help="argumentos extra do make (ex.: MAKE_ROUTING=MAKE_ROUTING_RPL_CLASSIC)")
+                   help="argumentos extra do make (ex.: OF=of0 MOP=storing)")
     p.add_argument("--script", required=True, help="ficheiro .js do ScriptRunner")
     p.add_argument("--param", action="append", default=[],
                    help="parametro do script, NOME=valor (pode repetir)")
@@ -241,6 +265,11 @@ def main():
     if a.layout == "grelha":
         root, sensors = layout(a.rows, a.cols, a.spacing)
         hops = hops_from_root(root, sensors, a.range)
+    elif a.layout == "ficheiro":
+        if not a.positions:
+            sys.exit("--layout ficheiro precisa de --positions")
+        root, sensors = layout_file(a.positions)
+        hops = hops_from_root(root, sensors, a.range)
     else:
         rng = random.Random(a.layout_seed)
         for attempt in range(200):
@@ -256,7 +285,7 @@ def main():
         sys.exit(f"{len(sensors) - len(hops)} sensores sem caminho ate a raiz")
 
     root_type = motetype_xml("root", "root-node.c", "root-node.cooja",
-                             [mote_xml(*root)], a.make_args)
+                             [mote_xml(*root)], a.make_args, clean=True)
     sensor_type = motetype_xml("sensor", "sensor-node.c", "sensor-node.cooja",
                                [mote_xml(*s) for s in sensors], a.make_args)
 
@@ -283,9 +312,9 @@ def main():
     hist = {}
     for h in hops.values():
         hist[h] = hist.get(h, 0) + 1
-    print(f"{a.out}: {a.layout}, raiz + {len(sensors)} sensores "
-          f"({a.rows}x{a.cols}, {a.spacing:g} m), alcance {a.range:g} m, "
-          f"rx {a.rx_ratio}, semente {a.seed}")
+    print(f"{a.out}: {a.layout}, raiz + {len(sensors)} sensores, "
+          f"alcance {a.range:g} m, rx {a.rx_ratio}, semente {a.seed}"
+          + (f", make {a.make_args}" if a.make_args else ""))
     print("  saltos minimos (saltos:nos): "
           + " ".join(f"{h}:{hist[h]}" for h in sorted(hist)))
 
