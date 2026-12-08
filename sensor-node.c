@@ -139,8 +139,11 @@ static void
 show_reading(const struct reading *r)
 {
   printf("#A temp=%d.%dC\n", r->temp / 10, r->temp % 10);
-  printf("#A fumo=%d%%\n", r->smoke);
-  printf("#A hum=%d%%\n", r->hum);
+  /* Fumo e humidade so nos nos com fogo ou nevoeiro, para nao encher o ecra */
+  if(on_fire || in_fog) {
+    printf("#A fumo=%d%%\n", r->smoke);
+    printf("#A hum=%d%%\n", r->hum);
+  }
 }
 
 static void
@@ -289,7 +292,7 @@ PROCESS_THREAD(udp_client_process, ev, data)
       /* Medicao local a cada segundo */
       read_sensors(&r);
       if(on_fire || in_fog) {
-        show_reading(&r);
+        show_reading(&r);   /* atualiza o ecra a cada segundo */
       }
 
       /* Um detetor so de fumo daria alarme aqui (conta os alarmes falsos

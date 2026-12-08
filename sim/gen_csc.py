@@ -14,12 +14,28 @@ Disposicao (vista de cima, rows=3, cols=4):
     Os IDs crescem coluna a coluna a partir da raiz, por isso os nos
     mais afastados (mais saltos) tem os IDs mais altos.
 
-Exemplo:
+Com --layout serra, cada sensor e deslocado aleatoriamente a volta da sua
+posicao na grelha (--jitter, com distancia minima entre nos) e ganha uma
+altitude z: a raiz fica no cimo (como uma antena na Torre) e os sensores
+descem a encosta ate ao vale. O UDGM do Cooja mede a distancia a 3D, por
+isso a altitude conta para o alcance do radio. O gerador confirma que todos
+os sensores tem caminho ate a raiz; se nao tiverem, tenta outra disposicao.
+
+O script pode ter parametros {{NOME}}, preenchidos com --param NOME=valor.
+
+Exemplos:
     python3 gen_csc.py --rows 4 --cols 5 --script scripts/val5a.js \
         --title "rpl-fire 20 sensores" --out val5a.csc
+    python3 gen_csc.py --layout serra --rows 4 --cols 5 --spacing 45 \
+        --range 60 --script scripts/fogo.js --param VELOCIDADE=0.5 \
+        --param ARDE_S=60 --title "rpl-fire serra" --out demo.csc
 """
 import argparse
+import math
+import random
+import re
 import sys
+from collections import deque
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -43,11 +59,11 @@ MOTE_INTERFACES = [
 ]
 
 
-def mote_xml(mote_id, x, y):
+def mote_xml(mote_id, x, y, z=0.0):
     return f"""      <mote>
         <interface_config>
           org.contikios.cooja.interfaces.Position
-          <pos x="{x:.1f}" y="{y:.1f}" />
+          <pos x="{x:.1f}" y="{y:.1f}" z="{z:.1f}" />
         </interface_config>
         <interface_config>
           org.contikios.cooja.contikimote.interfaces.ContikiMoteID
@@ -71,25 +87,70 @@ def motetype_xml(description, source, target, motes, make_args):
 
 
 def layout(rows, cols, spacing):
-    """Devolve a posicao da raiz e a lista (id, x, y) dos sensores."""
-    root = (1, 0.0, (rows - 1) * spacing / 2)
+    """Grelha regular. Devolve a raiz e a lista de sensores, como (id, x, y, z)."""
+    root = (1, 0.0, (rows - 1) * spacing / 2, 0.0)
     sensors = []
     next_id = 2
     for c in range(cols):
         for r in range(rows):
-            sensors.append((next_id, (c + 1) * spacing, r * spacing))
+            sensors.append((next_id, (c + 1) * spacing, r * spacing, 0.0))
             next_id += 1
     return root, sensors
 
 
-def plugins_xml(rows, cols, spacing, script):
-    # Janela Network: escala para a floresta ocupar a janela, com margem
-    width, height = 900, 620
-    world_w = (cols + 1) * spacing
-    world_h = max((rows - 1) * spacing, spacing)
-    scale = min((width - 120) / world_w, (height - 160) / world_h)
-    tx = 60
-    ty = (height - 40 - world_h * scale) / 2
+def layout_serra(rows, cols, spacing, jitter, height, rng):
+    """Encosta irregular: grelha com deslocamentos aleatorios (no maximo
+    jitter * spacing em cada eixo), distancia minima de 0.5 * spacing entre
+    nos, e altitude que desce linearmente da raiz (cimo) ate ao vale."""
+    root_x, root_y = 0.0, (rows - 1) * spacing / 2
+    max_dist = math.hypot(cols * spacing, (rows - 1) * spacing / 2)
+    placed = [(root_x, root_y)]
+    sensors = []
+    next_id = 2
+    for c in range(cols):
+        for r in range(rows):
+            for _ in range(100):
+                x = (c + 1) * spacing + rng.uniform(-jitter, jitter) * spacing
+                y = r * spacing + rng.uniform(-jitter, jitter) * spacing
+                if all(math.hypot(x - px, y - py) >= 0.5 * spacing for px, py in placed):
+                    break
+            placed.append((x, y))
+            z = height * (1 - math.hypot(x - root_x, y - root_y) / max_dist)
+            sensors.append((next_id, x, y, z))
+            next_id += 1
+    root = (1, root_x, root_y, height)
+    return root, sensors
+
+
+def hops_from_root(root, sensors, radio_range):
+    """Saltos minimos de cada sensor ate a raiz (pesquisa em largura com o
+    alcance do UDGM, a 3D). Devolve {id: saltos}; falta o id se nao houver
+    caminho."""
+    nodes = [root] + sensors
+    hops = {root[0]: 0}
+    queue = deque([root])
+    while queue:
+        a = queue.popleft()
+        for b in nodes:
+            if b[0] not in hops and math.dist(a[1:], b[1:]) <= radio_range:
+                hops[b[0]] = hops[a[0]] + 1
+                queue.append(b)
+    del hops[root[0]]
+    return hops
+
+
+def plugins_xml(nodes, script):
+    # Janela Network grande; escala calculada para todos os nos caberem,
+    # com margem para os textos por baixo de cada no
+    width, height = 1250, 820
+    xs = [n[1] for n in nodes]
+    ys = [n[2] for n in nodes]
+    world_w = max(max(xs) - min(xs), 1.0)
+    world_h = max(max(ys) - min(ys), 1.0)
+    scale = min((width - 160) / world_w, (height - 200) / world_h)
+    tx = 70 - min(xs) * scale
+    ty = 50 - min(ys) * scale
+    log_w = 650
     return f"""  <plugin>
     org.contikios.cooja.plugins.Visualizer
     <plugin_config>
@@ -109,7 +170,7 @@ def plugins_xml(rows, cols, spacing, script):
       <formatted_time />
       <coloring />
     </plugin_config>
-    <bounds x="{width}" y="0" height="{height}" width="700" z="2" />
+    <bounds x="{width}" y="0" height="{height}" width="{log_w}" z="2" />
   </plugin>
   <plugin>
     org.contikios.cooja.plugins.ScriptRunner
@@ -117,39 +178,83 @@ def plugins_xml(rows, cols, spacing, script):
       <script>{escape(script)}</script>
       <active>true</active>
     </plugin_config>
-    <bounds x="0" y="{height}" height="300" width="{width + 700}" z="3" />
+    <bounds x="0" y="{height}" height="260" width="{width + log_w}" z="3" />
   </plugin>
 """
+
+
+def fill_params(script, params):
+    """Substitui {{NOME}} no script pelos valores de --param NOME=valor."""
+    values = {}
+    for item in params:
+        name, sep, value = item.partition("=")
+        if not sep:
+            sys.exit(f"--param {item}: use NOME=valor")
+        values[name] = value
+    script = re.sub(r"\{\{(\w+)\}\}",
+                    lambda m: values.get(m.group(1), m.group(0)), script)
+    missing = sorted(set(re.findall(r"\{\{(\w+)\}\}", script)))
+    if missing:
+        sys.exit("faltam parametros do script: "
+                 + ", ".join(f"--param {m}=..." for m in missing))
+    return script
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--layout", choices=["grelha", "serra"], default="grelha",
+                   help="grelha regular ou encosta irregular com altitude")
     p.add_argument("--rows", type=int, default=4, help="linhas de sensores")
     p.add_argument("--cols", type=int, default=5, help="colunas de sensores")
     p.add_argument("--spacing", type=float, default=30.0,
                    help="distancia entre sensores vizinhos (m)")
+    p.add_argument("--jitter", type=float, default=0.3,
+                   help="serra: deslocamento maximo, em fracao do espacamento")
+    p.add_argument("--height", type=float, default=30.0,
+                   help="serra: desnivel entre a raiz (cimo) e o vale (m)")
+    p.add_argument("--layout-seed", type=int, default=1,
+                   help="serra: semente da disposicao dos nos")
     p.add_argument("--range", type=float, default=50.0,
                    help="alcance de transmissao do UDGM (m)")
     p.add_argument("--interference", type=float, default=100.0,
                    help="alcance de interferencia do UDGM (m)")
     p.add_argument("--rx-ratio", type=float, default=1.0,
                    help="success_ratio_rx do UDGM (probabilidade no limite do alcance)")
-    p.add_argument("--seed", type=int, default=1, help="semente aleatoria")
+    p.add_argument("--seed", type=int, default=1, help="semente aleatoria da simulacao")
     p.add_argument("--make-args", default="",
                    help="argumentos extra do make (ex.: MAKE_ROUTING=MAKE_ROUTING_RPL_CLASSIC)")
     p.add_argument("--script", required=True, help="ficheiro .js do ScriptRunner")
+    p.add_argument("--param", action="append", default=[],
+                   help="parametro do script, NOME=valor (pode repetir)")
     p.add_argument("--title", default="rpl-fire")
     p.add_argument("--out", required=True, help="ficheiro .csc a gerar")
     a = p.parse_args()
 
-    script = Path(a.script).read_text()
+    script = fill_params(Path(a.script).read_text(), a.param)
     # O parser do Cooja apaga tudo depois de "//" numa linha
     for n, line in enumerate(script.splitlines(), 1):
         if "//" in line:
             sys.exit(f"{a.script}:{n}: o Cooja nao aceita '//'; use /* */")
 
-    root, sensors = layout(a.rows, a.cols, a.spacing)
+    # Disposicao dos nos; na serra, repete ate todos terem caminho ate a raiz
+    if a.layout == "grelha":
+        root, sensors = layout(a.rows, a.cols, a.spacing)
+        hops = hops_from_root(root, sensors, a.range)
+    else:
+        rng = random.Random(a.layout_seed)
+        for attempt in range(200):
+            root, sensors = layout_serra(a.rows, a.cols, a.spacing,
+                                         a.jitter, a.height, rng)
+            hops = hops_from_root(root, sensors, a.range)
+            if len(hops) == len(sensors):
+                break
+        else:
+            sys.exit("nao encontrei uma disposicao ligada: aumente --range "
+                     "ou reduza --spacing/--jitter")
+    if len(hops) < len(sensors):
+        sys.exit(f"{len(sensors) - len(hops)} sensores sem caminho ate a raiz")
+
     root_type = motetype_xml("root", "root-node.c", "root-node.cooja",
                              [mote_xml(*root)], a.make_args)
     sensor_type = motetype_xml("sensor", "sensor-node.c", "sensor-node.cooja",
@@ -172,12 +277,17 @@ def main():
       <logoutput>40000</logoutput>
     </events>
 {root_type}{sensor_type}  </simulation>
-{plugins_xml(a.rows, a.cols, a.spacing, script)}</simconf>
+{plugins_xml([root] + sensors, script)}</simconf>
 """
     Path(a.out).write_text(csc)
-    print(f"{a.out}: raiz + {len(sensors)} sensores "
+    hist = {}
+    for h in hops.values():
+        hist[h] = hist.get(h, 0) + 1
+    print(f"{a.out}: {a.layout}, raiz + {len(sensors)} sensores "
           f"({a.rows}x{a.cols}, {a.spacing:g} m), alcance {a.range:g} m, "
           f"rx {a.rx_ratio}, semente {a.seed}")
+    print("  saltos minimos (saltos:nos): "
+          + " ".join(f"{h}:{hist[h]}" for h in sorted(hist)))
 
 
 if __name__ == "__main__":
