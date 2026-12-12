@@ -19,13 +19,14 @@ Linhas dos logs usadas (escritas pelos scripts do Cooja em sim/scripts/):
 Uso (a partir de examples/rpl-fire):
     python3 analise/analisar.py
 """
-import re
 from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
+
+import logs
 
 PROJETO = Path(__file__).resolve().parent.parent
 RAW = PROJETO / "results" / "raw"
@@ -41,6 +42,10 @@ CONFIGS = {
     "fogo-st-of0fixo": ("Storing\nOF0 fixo", "#f2a600"),
     "fogo-ns-sair60":  ("Non-storing\nMRHOF, sair 60 s", "#ee7fac"),
 }
+# O sair60 so muda o cenario D: no fogo da resultados identicos ao
+# fogo-ns-mrhof (nenhum no fica 60 s sem pai antes de arder), por isso fica
+# nas tabelas mas nao nas figuras do fogo
+FORA_DAS_FIGURAS = {"fogo-ns-sair60"}
 TINTA = "#191919"       # texto
 TINTA_2 = "#666666"
 GRELHA = "#e6e6e6"
@@ -66,13 +71,10 @@ plt.rcParams.update({
 
 
 # ---------------------------------------------------------------- leitura
-def kv(campos):
-    """'a=1 b=x' -> {'a': 1.0, 'b': 'x'}; '-' e 'undefined' passam a None."""
+def numeros(campos):
+    """Converte os valores para float; '-' e 'undefined' passam a None."""
     out = {}
-    for c in campos:
-        if "=" not in c:
-            continue
-        k, v = c.split("=", 1)
+    for k, v in campos.items():
         if v in ("-", "undefined", ""):
             out[k] = None
         else:
@@ -84,48 +86,33 @@ def kv(campos):
 
 
 def corridas(experiencia):
-    """(semente, linhas do log) de cada corrida concluida."""
+    """(semente, registos do log) de cada corrida concluida."""
     for log in sorted((RAW / experiencia).glob("s*/COOJA.testlog")):
-        semente = int(log.parent.name[1:])
-        yield semente, log.read_text(errors="replace").splitlines()
+        yield int(log.parent.name[1:]), logs.ler(log)
 
 
 def ler_fogo(experiencia):
     """Tabelas da frente de fogo: nos, reconvergencias, controlo, ardidos."""
     nos, reconv, ctrl, ardeu = [], [], [], []
-    for semente, linhas in corridas(experiencia):
-        for ln in linhas:
-            f = ln.split()
-            if not f:
-                continue
-            if f[0] == "NO":
-                d = kv(f[2:])
-                d.update(no=int(f[1]), semente=semente)
-                nos.append(d)
-            elif f[0] == "RECONV":
-                d = kv(f[2:])
-                d.update(no=int(f[1]), semente=semente)
-                reconv.append(d)
-            elif f[0] == "CTRL":
-                d = kv(f[2:])
-                d.update(t=float(f[1]), semente=semente)
-                ctrl.append(d)
-            elif len(f) >= 4 and f[1] == "SCRIPT" and f[2] == "ardeu":
-                ardeu.append({"t": int(f[0]) / 1e6, "no": int(f[3]), "semente": semente})
+    for semente, registos in corridas(experiencia):
+        for tipo, t, no, campos in registos:
+            if tipo == "NO":
+                nos.append(dict(numeros(campos), no=no, semente=semente))
+            elif tipo == "RECONV":
+                reconv.append(dict(numeros(campos), no=no, semente=semente))
+            elif tipo == "CTRL":
+                ctrl.append(dict(numeros(campos), t=t, semente=semente))
+            elif tipo == "S_ARDEU":
+                ardeu.append({"t": t, "no": no, "semente": semente})
     return (pd.DataFrame(nos), pd.DataFrame(reconv),
             pd.DataFrame(ctrl), pd.DataFrame(ardeu))
 
 
 def ler_chave(experiencia, prefixo):
-    """Linhas 'PREFIXO chave=valor ...' de cada semente."""
-    linhas_out = []
-    for semente, linhas in corridas(experiencia):
-        for ln in linhas:
-            if ln.startswith(prefixo + " "):
-                d = kv(ln.split()[1:])
-                d["semente"] = semente
-                linhas_out.append(d)
-    return pd.DataFrame(linhas_out)
+    """Linhas de resumo 'PREFIXO chave=valor ...' de cada semente."""
+    return pd.DataFrame([dict(numeros(campos), semente=semente)
+                         for semente, registos in corridas(experiencia)
+                         for tipo, _, _, campos in registos if tipo == prefixo])
 
 
 def existentes():
@@ -150,8 +137,10 @@ def rotular_barras(ax, barras, valores, fmt):
 
 # ---------------------------------------------------------------- figuras
 def fig_entrega(tabelas):
-    """Percentagem de alarmes entregues (e ACK recebidos) antes de o no arder."""
-    linhas = []
+    """Alarmes entregues (e ACK recebidos) antes de o no arder. Como o
+    resultado e o mesmo em todas as configuracoes, a figura e um numero de
+    destaque e nao um grafico de barras."""
+    linhas, falhas = [], {}
     for c, (nos, _, _, _) in tabelas.items():
         por_semente = nos.groupby("semente").agg(entregue=("entregue", "mean"),
                                                  ack=("ack", "mean")) * 100
@@ -161,35 +150,54 @@ def fig_entrega(tabelas):
                        "ack_media": por_semente.ack.mean(),
                        "ack_desvio": por_semente.ack.std(),
                        "sementes": len(por_semente)})
+        for sem, g in nos.groupby("semente"):
+            falhas[(c, sem)] = (frozenset(g[g.entregue == 0].no), len(g))
     df = pd.DataFrame(linhas)
-    fig, eixos = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
-    for ax, (col, titulo) in zip(eixos, [("entregue", "Alarme chegou à raiz"),
-                                         ("ack", "ACK voltou ao sensor")]):
-        x = range(len(df))
-        barras = ax.bar(x, df[f"{col}_media"], width=0.6,
-                        color=[CONFIGS[c][1] for c in df.config],
-                        yerr=df[f"{col}_desvio"], capsize=3,
-                        error_kw={"elinewidth": 1, "ecolor": TINTA_2})
-        rotular_barras(ax, barras, df[f"{col}_media"], "{:.0f}%")
-        ax.set_xticks(list(x), [CONFIGS[c][0] for c in df.config], fontsize=11)
-        ax.set_title(titulo + "\nantes de o sensor arder", loc="left")
-        ax.set_ylim(0, 110)
-    eixos[0].set_ylabel("Alarmes (%)")
-    fig.text(0, -0.04, f"Média de {int(df.sementes.min())}-{int(df.sementes.max())} sementes; "
-             "barras de erro = desvio padrão entre sementes.", color=TINTA_2, fontsize=11)
+    conjuntos = {v for v in falhas.values()}
+    fig = plt.figure(figsize=(10, 3.2))
+    fig.text(0.02, 0.9, "Alarmes entregues à raiz antes de o sensor arder", fontsize=17,
+             color=TINTA, va="top")
+    if len(conjuntos) == 1:
+        (falhados, total), = conjuntos
+        ok = total - len(falhados)
+        todos_ack = all((nos.ack == nos.entregue).all() for nos, _, _, _ in tabelas.values())
+        fig.text(0.02, 0.45, f"{ok} de {total}", fontsize=54, weight="bold", color=TINTA, va="center")
+        fig.text(0.40, 0.55, f"({100 * ok / total:.0f} %), igual nas {len(tabelas)} configurações\n"
+                 f"e nas {int(df.sementes.max())} sementes"
+                 + ("; o ACK voltou em todos estes" if todos_ack else ""),
+                 fontsize=14, color=TINTA, va="center")
+        nos_f = " e ".join(str(n) for n in sorted(falhados))
+        fig.text(0.02, 0.08, f"Os que falham (sensores {nos_f}) detetam o fogo no mesmo instante "
+                 "em que o pai arde e ardem antes de terem pai novo.", fontsize=12, color=TINTA_2)
+    else:
+        fig.text(0.02, 0.45, " · ".join(f"{CONFIGS[r.config][0].replace(chr(10), ' ')}: "
+                                         f"{r.entregue_media:.0f} %" for r in df.itertuples()),
+                 fontsize=14, color=TINTA)
     guardar(fig, "1_entrega")
     return df
 
 
+def latencias(nos):
+    """Latencias em ms dos alarmes que chegaram a raiz e dos ACK recebidos."""
+    ok, ack = nos[nos.entregue == 1], nos[nos.ack == 1]
+    return {"raiz": (ok.raiz_s - ok.detecao_s) * 1000, "ack": (ack.ack_s - ack.detecao_s) * 1000}
+
+
+def resumo_latencia(tabelas):
+    linhas = []
+    for col in ("raiz", "ack"):
+        for c, (nos, _, _, _) in tabelas.items():
+            s = latencias(nos)[col].dropna()
+            if len(s):
+                linhas.append({"config": c, "medida": col, "mediana_ms": s.median(),
+                               "media_ms": s.mean(), "p90_ms": s.quantile(0.9), "n": len(s)})
+    return pd.DataFrame(linhas)
+
+
 def fig_latencia(tabelas):
     """Latencia detecao -> raiz e detecao -> ACK, todos os alarmes entregues."""
-    dados = {}
-    for c, (nos, _, _, _) in tabelas.items():
-        ok = nos[nos.entregue == 1]
-        dados[c] = {"raiz": (ok.raiz_s - ok.detecao_s) * 1000,
-                    "ack": (nos[nos.ack == 1].ack_s - nos[nos.ack == 1].detecao_s) * 1000}
-    fig, eixos = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
-    resumo = []
+    dados = {c: latencias(t[0]) for c, t in tabelas.items()}
+    fig, eixos = plt.subplots(1, 2, figsize=(14, 5), sharey=True)
     for ax, (col, titulo) in zip(eixos, [("raiz", "Deteção → raiz (alarme sobe)"),
                                          ("ack", "Deteção → ACK (ACK desce)")]):
         configs = list(dados)
@@ -203,22 +211,24 @@ def fig_latencia(tabelas):
         for caixa, c in zip(caixas["boxes"], configs):
             caixa.set_facecolor(CONFIGS[c][1])
             caixa.set_edgecolor(CONFIGS[c][1])
-        for i, s in enumerate(series):
-            if len(s):
-                ax.annotate(f"{s.median():.0f} ms", (i, s.median()), xytext=(18, 0),
-                            textcoords="offset points", va="center",
-                            color=TINTA, fontsize=11)
-                resumo.append({"config": configs[i], "medida": col,
-                               "mediana_ms": s.median(), "media_ms": s.mean(),
-                               "p90_ms": s.quantile(0.9), "n": len(s)})
-        ax.set_xticks(range(len(configs)), [CONFIGS[c][0] for c in configs], fontsize=11)
+        # a mediana vai no rotulo de cada configuracao (nao colide com as caixas)
+        ax.set_xticks(range(len(configs)),
+                      [f"{CONFIGS[c][0]}\n{s.median():.0f} ms" for c, s in zip(configs, series)],
+                      fontsize=11)
         ax.set_title(titulo, loc="left")
         ax.set_yscale("log")
     eixos[0].set_ylabel("Latência (ms, escala log)")
-    fig.text(0, -0.04, "Todos os alarmes entregues antes de o sensor arder, todas as sementes. "
-             "Caixa = quartis; traço = mediana.", color=TINTA_2, fontsize=11)
+    todos = pd.concat([t[0] for t in tabelas.values()], ignore_index=True)
+    lat = latencias(todos)
+    lentos = todos.loc[lat["raiz"][lat["raiz"] > 1000].index.union(lat["ack"][lat["ack"] > 1000].index)]
+    tent = sorted({int(lentos.tentativas.min()), int(lentos.tentativas.max())}) if len(lentos) else []
+    nota = (f" acima de 1 s: alarmes retransmitidos ({'-'.join(map(str, tent))} tentativas)."
+            if tent and tent[0] > 1 else "")
+    fig.text(0, -0.1, "Alarmes entregues antes de o sensor arder "
+             f"({100 * todos.entregue.mean():.0f} %), todas as sementes. "
+             "Valor por baixo de cada nome = mediana.\nCaixa = quartis; traço = mediana;" + nota,
+             color=TINTA_2, fontsize=11)
     guardar(fig, "2_latencia")
-    return pd.DataFrame(resumo)
 
 
 def fig_saltos(tabelas):
@@ -278,13 +288,18 @@ def fig_controlo():
     guardar(fig, "4_controlo")
 
 
+def resumo_reconv(tabelas):
+    return pd.DataFrame([{"config": c, "mediana_s": t[1].dt_s.median(),
+                          "media_s": t[1].dt_s.mean(), "n": len(t[1])}
+                         for c, t in tabelas.items() if not t[1].empty])
+
+
 def fig_reconv(tabelas):
     """Tempo ate um orfao encontrar pai novo, por configuracao."""
     configs = [c for c in tabelas if not tabelas[c][1].empty]
     if not configs:
-        return None
+        return
     fig, ax = plt.subplots(figsize=(10, 4.6))
-    resumo = []
     for i, c in enumerate(configs):
         dt = tabelas[c][1].dt_s
         jitter = [(k % 7 - 3) * 0.04 for k in range(len(dt))]
@@ -293,15 +308,12 @@ def fig_reconv(tabelas):
         ax.plot([i - 0.25, i + 0.25], [dt.median()] * 2, color=TINTA, linewidth=2)
         ax.annotate(f"{dt.median():.0f} s", (i + 0.27, dt.median()), va="center",
                     color=TINTA, fontsize=11)
-        resumo.append({"config": c, "mediana_s": dt.median(), "media_s": dt.mean(),
-                       "n": len(dt)})
     ax.set_xticks(range(len(configs)), [CONFIGS[c][0] for c in configs], fontsize=11)
     ax.set_ylabel("Tempo até ter pai novo (s)")
     ax.set_title("Reconvergência depois de o pai arder", loc="left")
     fig.text(0, -0.04, "Cada ponto é um sensor órfão (todas as sementes); traço = mediana.",
              color=TINTA_2, fontsize=11)
     guardar(fig, "5_reconvergencia")
-    return pd.DataFrame(resumo)
 
 
 # ---------------------------------------------------------------- tabelas
@@ -339,14 +351,18 @@ def main():
     tabelas = {c: ler_fogo(c) for c in existentes()}
     print(f"experiencias de fogo com dados: {', '.join(tabelas) or 'nenhuma'}")
     RES.mkdir(parents=True, exist_ok=True)
+    figs = {c: t for c, t in tabelas.items() if c not in FORA_DAS_FIGURAS}
     if tabelas:
         fig_entrega(tabelas).to_csv(RES / "entrega.csv", index=False, float_format="%.2f")
-        fig_latencia(tabelas).to_csv(RES / "latencia.csv", index=False, float_format="%.1f")
+        # as tabelas levam todas as configuracoes; as figuras nao (FORA_DAS_FIGURAS)
+        resumo_latencia(tabelas).to_csv(RES / "latencia.csv", index=False, float_format="%.1f")
+        fig_latencia(figs)
         sal = fig_saltos(tabelas)
         if sal is not None:
             sal.to_csv(RES / "latencia_saltos.csv", index=False, float_format="%.1f")
-        rec = fig_reconv(tabelas)
-        if rec is not None:
+        fig_reconv(figs)
+        rec = resumo_reconv(tabelas)
+        if not rec.empty:
             rec.to_csv(RES / "reconvergencia.csv", index=False, float_format="%.1f")
     fig_controlo()
     cen = tabela_cenarios()

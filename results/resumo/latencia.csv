@@ -1,0 +1,11 @@
+config,medida,mediana_ms,media_ms,p90_ms,n
+fogo-ns-mrhof,raiz,98.5,144.6,174.2,90
+fogo-ns-of0,raiz,106.5,158.3,196.7,90
+fogo-st-mrhof,raiz,101.0,257.1,179.1,90
+fogo-st-of0fixo,raiz,91.0,166.4,175.5,90
+fogo-ns-sair60,raiz,98.5,144.6,174.2,90
+fogo-ns-mrhof,ack,192.5,334.4,330.1,90
+fogo-ns-of0,ack,211.0,356.7,376.0,90
+fogo-st-mrhof,ack,214.0,361.5,343.3,90
+fogo-st-of0fixo,ack,184.5,263.7,323.2,90
+fogo-ns-sair60,ack,192.5,334.4,330.1,90
