@@ -39,6 +39,9 @@ from collections import deque
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "topologias"))
+import rede   # noqa: E402
+
 MOTE_INTERFACES = [
     "org.contikios.cooja.interfaces.Position",
     "org.contikios.cooja.interfaces.Battery",
@@ -162,7 +165,49 @@ def hops_from_root(root, sensors, radio_range):
     return hops
 
 
-def plugins_xml(nodes, script):
+def read_links(path):
+    """Ligacoes para o DGRM: uma linha "origem destino taxa_sucesso rssi_dBm"
+    por ligacao dirigida. Linhas vazias e comecadas por # sao ignoradas."""
+    links = []
+    for line in Path(path).read_text().splitlines():
+        line = line.split("#")[0].strip()
+        if line:
+            f = line.split()
+            links.append((int(f[0]), int(f[1]), float(f[2]), float(f[3])))
+    return links
+
+
+def hops_from_links(root, links):
+    """Como hops_from_root, mas pelas ligacoes do DGRM com margem (taxa >=
+    rede.TAXA_BOA) nos dois sentidos."""
+    ratio = {(s, d): r for s, d, r, _ in links}
+    return rede.saltos(((s, d) for (s, d), r in ratio.items()
+                        if min(r, ratio.get((d, s), 0)) >= rede.TAXA_BOA), root[0])
+
+
+def dgrm_xml(links):
+    edges = ""
+    for s, d, r, rssi in links:
+        edges += f"""      <edge>
+        <source>{s}</source>
+        <dest>
+          org.contikios.cooja.radiomediums.DGRMDestinationRadio
+          <radio>{d}</radio>
+          <ratio>{r:.3f}</ratio>
+          <signal>{rssi:.1f}</signal>
+          <lqi>105</lqi>
+          <delay>0</delay>
+          <channel>-1</channel>
+        </dest>
+      </edge>
+"""
+    return f"""    <radiomedium>
+      org.contikios.cooja.radiomediums.DirectedGraphMedium
+{edges}    </radiomedium>
+"""
+
+
+def plugins_xml(nodes, script, radio_skin="UDGMVisualizerSkin"):
     # Janela Network grande; escala calculada para todos os nos caberem,
     # com margem para os textos por baixo de cada no
     width, height = 1250, 820
@@ -179,7 +224,7 @@ def plugins_xml(nodes, script):
     <plugin_config>
       <moterelations>true</moterelations>
       <skin>org.contikios.cooja.plugins.skins.IDVisualizerSkin</skin>
-      <skin>org.contikios.cooja.plugins.skins.UDGMVisualizerSkin</skin>
+      <skin>org.contikios.cooja.plugins.skins.{radio_skin}</skin>
       <skin>org.contikios.cooja.plugins.skins.TrafficVisualizerSkin</skin>
       <skin>org.contikios.cooja.plugins.skins.AttributeVisualizerSkin</skin>
       <viewport>{scale:.4f} 0.0 0.0 {scale:.4f} {tx:.1f} {ty:.1f}</viewport>
@@ -245,6 +290,8 @@ def main():
                    help="alcance de interferencia do UDGM (m)")
     p.add_argument("--rx-ratio", type=float, default=1.0,
                    help="success_ratio_rx do UDGM (probabilidade no limite do alcance)")
+    p.add_argument("--links", help="ficheiro de ligacoes: usa o DGRM (rede por ligacoes, "
+                   "com taxa de sucesso e RSSI por ligacao) em vez do UDGM")
     p.add_argument("--seed", type=int, default=1, help="semente aleatoria da simulacao")
     p.add_argument("--make-args", default="",
                    help="argumentos extra do make (ex.: OF=of0 MOP=storing)")
@@ -266,6 +313,8 @@ def main():
             sys.exit(f"{a.script}:{n}: o Cooja nao aceita '//'; use /* */")
 
     # Disposicao dos nos; na serra, repete ate todos terem caminho ate a raiz
+    if a.links and a.layout != "ficheiro":
+        sys.exit("--links so funciona com --layout ficheiro (os IDs tem de bater certo)")
     if a.layout == "grelha":
         root, sensors = layout(a.rows, a.cols, a.spacing)
         hops = hops_from_root(root, sensors, a.range)
@@ -273,7 +322,11 @@ def main():
         if not a.positions:
             sys.exit("--layout ficheiro precisa de --positions")
         root, sensors = layout_file(a.positions)
-        hops = hops_from_root(root, sensors, a.range)
+        if a.links:
+            links = read_links(a.links)
+            hops = hops_from_links(root, links)
+        else:
+            hops = hops_from_root(root, sensors, a.range)
     else:
         rng = random.Random(a.layout_seed)
         for attempt in range(200):
@@ -299,25 +352,27 @@ def main():
     <title>{escape(a.title)}</title>
     <randomseed>{a.seed}</randomseed>
     <motedelay_us>1000000</motedelay_us>
-    <radiomedium>
+{dgrm_xml(links) if a.links else f"""    <radiomedium>
       org.contikios.cooja.radiomediums.UDGM
       <transmitting_range>{a.range}</transmitting_range>
       <interference_range>{a.interference}</interference_range>
       <success_ratio_tx>1.0</success_ratio_tx>
       <success_ratio_rx>{a.rx_ratio}</success_ratio_rx>
     </radiomedium>
-    <events>
+"""}    <events>
       <logoutput>40000</logoutput>
     </events>
 {root_type}{sensor_type}  </simulation>
-{plugins_xml([root] + sensors, script)}</simconf>
+{plugins_xml([root] + sensors, script, "DGRMVisualizerSkin" if a.links else "UDGMVisualizerSkin")}</simconf>
 """
     Path(a.out).write_text(csc)
     hist = {}
     for h in hops.values():
         hist[h] = hist.get(h, 0) + 1
     print(f"{a.out}: {a.layout}, raiz + {len(sensors)} sensores, "
-          f"alcance {a.range:g} m, rx {a.rx_ratio}, semente {a.seed}"
+          + (f"DGRM com {len(links)} ligacoes ({a.links}), " if a.links else
+             f"alcance {a.range:g} m, rx {a.rx_ratio}, ")
+          + f"semente {a.seed}"
           + (f", make {a.make_args}" if a.make_args else ""))
     print("  saltos minimos (saltos:nos): "
           + " ".join(f"{h}:{hist[h]}" for h in sorted(hist)))

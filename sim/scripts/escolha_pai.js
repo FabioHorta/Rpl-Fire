@@ -1,7 +1,7 @@
 /* Cenario C: escolha do pai com ligacoes com perdas (OF0 contra MRHOF).
-   Topologia escolha.txt: o sensor C (4) pode ir pelo no P (2), com menos
-   saltos mas com uma ligacao longa e com perdas, ou pelo no Q (3), com mais
-   um salto mas com ligacoes curtas.
+   Topologia escolha.txt: o sensor C (4) pode ir pelo no P (2), a 49 m (com
+   perdas), ou pelo no Q (3), a 26 m. Q chega a raiz por P (3 saltos para C)
+   ou diretamente, a 46 m e tambem com perdas (2 saltos para C).
    Mede: tempo com cada pai, leituras entregues (PRR), saltos medidos na
    raiz e latencia media das leituras. Correr com MRHOF (por omissao) e com OF0 (--make-args OF=of0). */
 var C = 4;

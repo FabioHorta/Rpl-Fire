@@ -1,7 +1,9 @@
 # Topologia do cenario C (OF0 contra MRHOF), alcance 50 m, rx-ratio 0.5.
 # O sensor C (4) pode chegar a raiz por dois caminhos:
 #   via P (2): 2 saltos, mas a ligacao C-P tem 49 m (perto do limite: muitas perdas)
-#   via Q (3): 3 saltos, todas as ligacoes curtas (poucas perdas)
+#   via Q (3): o C-Q e curto (26 m); Q chega a raiz por P (C fica a 3 saltos)
+#              ou diretamente (2 saltos), mas a ligacao Q-raiz tem 46 m e
+#              tambem perde muito (nao esta no desenho)
 #
 #   (1) raiz --20m-- (2) P ------49m------ (4) C
 #                      \                  /

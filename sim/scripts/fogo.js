@@ -34,7 +34,7 @@ var NEVOEIRO_S = {{NEVOEIRO_S}};
 var FOLGA_S = 30;
 var S = 1000000;
 
-TIMEOUT(3600000);
+TIMEOUT(10800000);   /* 3 h simuladas: a frente lenta na Covilha demora ~1 h 40 */
 
 function xy(m) {
   var p = m.getInterfaces().getPosition();
