@@ -218,6 +218,10 @@ while(true) {
     if(CENARIO == "D") {
       ok = ok &amp;&amp; (noroute &gt; 0);
     }
+    
+    if(CENARIO == "E") {
+      ok = ok &amp;&amp; (tDetect &gt; T_EVENTO);
+    }
     if(ok) { log.testOK(); } else { log.testFailed(); }
   }
 

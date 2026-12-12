@@ -19,16 +19,19 @@ Uso (a partir de examples/rpl-fire):
     python3 sim/experiencias.py --sementes 1 2  # so estas sementes
     python3 sim/experiencias.py --listar        # mostra as experiencias
     python3 sim/experiencias.py --gerar         # volta a gerar os sim/*.csc
+    python3 sim/experiencias.py --verificar     # algum sim/*.csc esta desatualizado?
 """
 import argparse
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-PROJETO = Path(__file__).resolve().parent.parent          # examples/rpl-fire
-CONTIKI = PROJETO.parent.parent                            # raiz do contiki-ng
+import contentor
+from contentor import PROJETO
+
 RAW = PROJETO / "results" / "raw"
 
 # Floresta em serra usada nas experiencias da frente de fogo
@@ -142,6 +145,21 @@ def gerar_csc(args, titulo, saida, semente=1):
                    cwd=PROJETO, check=True, stdout=subprocess.DEVNULL)
 
 
+def verificar():
+    """Os sim/*.csc levam uma copia dos scripts: confirma que sao os de agora."""
+    with tempfile.TemporaryDirectory() as temp:
+        velhas = []
+        for nome, (titulo, args) in SIMULACOES.items():
+            novo = Path(temp) / f"{nome}.csc"
+            gerar_csc(args, titulo, novo)
+            atual = PROJETO / "sim" / f"{nome}.csc"
+            if not atual.exists() or atual.read_bytes() != novo.read_bytes():
+                velhas.append(nome)
+    if velhas:
+        sys.exit(f"desatualizadas (correr --gerar): {', '.join(velhas)}")
+    print(f"as {len(SIMULACOES)} simulacoes em sim/ estao em dia")
+
+
 def correr(nome, args, semente):
     pasta = RAW / nome / f"s{semente}"
     if (pasta / "COOJA.testlog").exists():
@@ -151,17 +169,14 @@ def correr(nome, args, semente):
     os.chmod(pasta, 0o777)
     csc = pasta / "sim.csc"
     gerar_csc(args, f"{nome} s{semente}", csc, semente)
-    dentro = "/home/user/contiki-ng/" + str(pasta.relative_to(CONTIKI))
-    cmd = ["docker", "run", "--rm",
-           "--mount", f"type=bind,source={CONTIKI},destination=/home/user/contiki-ng",
-           "-e", f"LOCAL_UID={os.getuid()}", "-e", f"LOCAL_GID={os.getgid()}",
-           "contiker/contiki-ng", "bash", "-c",
-           "cd /home/user/contiki-ng/examples/rpl-fire && "
-           f"cooja --args='--no-gui --contiki=/home/user/contiki-ng "
-           f"--logdir={dentro} {dentro}/sim.csc'"]
+    logs_em = contentor.dentro(pasta)
     inicio = time.time()
     with open(pasta / "cooja.out", "w") as out:
-        r = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT)
+        contentor.correr("contiker/contiki-ng",
+                         f"cd {contentor.dentro(PROJETO)} && "
+                         f"cooja --args='--no-gui --contiki=/home/user/contiki-ng "
+                         f"--logdir={logs_em} {logs_em}/sim.csc'",
+                         stdout=out, stderr=subprocess.STDOUT)
     texto = (pasta / "cooja.out").read_text(errors="replace")
     ok = "TEST OK" in texto
     print(f"  {nome} s{semente}: {'OK' if ok else 'FALHOU'} ({time.time() - inicio:.0f} s)")
@@ -181,8 +196,13 @@ def main():
     p.add_argument("--listar", action="store_true")
     p.add_argument("--gerar", action="store_true",
                    help="volta a gerar os sim/*.csc da tabela SIMULACOES (nao corre nada)")
+    p.add_argument("--verificar", action="store_true",
+                   help="confirma que os sim/*.csc estao em dia (nao altera nada)")
     a = p.parse_args()
 
+    if a.verificar:
+        verificar()
+        return
     if a.gerar:
         for nome, (titulo, args) in SIMULACOES.items():
             gerar_csc(args, titulo, PROJETO / "sim" / f"{nome}.csc")

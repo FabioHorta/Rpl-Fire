@@ -10,6 +10,9 @@
 #include <stdio.h>
 #include <string.h>
 
+/* As linhas "EV ..." sao lidas pelos scripts do Cooja (os .js de sim/scripts, por
+   posicao dos campos) e por analise/logs.py: mudar uma e mudar esses. */
+
 #include "sys/log.h"
 #define LOG_MODULE "App"
 #define LOG_LEVEL LOG_LEVEL_INFO

@@ -15,33 +15,41 @@ Uso (a partir de examples/rpl-fire):
     python3 animacao/gravar_cooja.py demo-covilha-redundante
 """
 import argparse
-import os
-import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-PROJETO = Path(__file__).resolve().parent.parent
-CONTIKI = PROJETO.parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
+import contentor                                                   # noqa: E402
+from contentor import PROJETO                                      # noqa: E402
+
 SAIDA = PROJETO / "animacao" / "saida" / "gravacao"
-DENTRO = "/home/user/contiki-ng/" + str(SAIDA.relative_to(CONTIKI))
-LARGURA, ALTURA = 960, 718           # tamanho da zona do Cooja no video
+DENTRO = contentor.dentro(SAIDA)
+LARGURA, ALTURA = 960, 718           # tamanho da janela da rede do Cooja
 ECRA = "1280x900"
+# parte do ecra gravado que o video mostra (largura:altura:x:y): so o desenho
+# da rede, sem menus. Depende de LARGURA, ALTURA e ECRA.
+RECORTE = "948:664:6:98"
 # a AttributeVisualizerSkin e a que pinta os nos com as cores do sensor
 PELES = ["IDVisualizerSkin", "DGRMVisualizerSkin", "TrafficVisualizerSkin",
          "AttributeVisualizerSkin"]
-# espera no 1.o evento, para o ffmpeg arrancar antes de a simulacao andar;
-# depois uma linha do relogio por cada segundo simulado
+# no 1.o evento espera que o ffmpeg esteja a gravar (ficheiro PRONTO), antes de
+# a simulacao andar; depois uma linha do relogio por cada segundo simulado
 RELOGIO = """var relogio = new java.io.PrintWriter("%s/relogio.txt");
 var espera = true, anotado = -1;
 function anota() {
-  if(espera) { java.lang.Thread.sleep(8000); espera = false; }
+  if(espera) {
+    var pronto = new java.io.File("%s/PRONTO");
+    while(!pronto.exists()) { java.lang.Thread.sleep(200); }
+    espera = false;
+  }
   if(time - anotado >= 1000000) {
     anotado = time;
     relogio.println(time + " " + java.lang.System.currentTimeMillis());
     relogio.flush();
   }
 }
-""" % DENTRO
+""" % (DENTRO, DENTRO)
 
 
 def csc_de_gravacao(origem, destino, velocidade):
@@ -97,7 +105,7 @@ Xvfb :99 -screen 0 {ecra}x24 >/dev/null 2>&1 &
 export DISPLAY=:99
 sleep 1
 cooja --args='--contiki=/home/user/contiki-ng --logdir={saida} --autostart /home/user/contiki-ng/examples/rpl-fire/sim/_gravacao.csc' > {saida}/cooja.out 2>&1 &
-# a simulacao comeca depois de compilar; o 1.o evento fica 8 s a espera
+# a simulacao comeca depois de compilar; o 1.o evento espera pelo ffmpeg
 for i in $(seq 600); do
   janela=$(xdotool search --onlyvisible --name "Cooja" 2>/dev/null | tail -1)
   test -n "$janela" && break
@@ -107,10 +115,16 @@ sleep 2      # a janela ainda se posiciona sozinha depois de aparecer
 for j in $(xdotool search --onlyvisible --name "Cooja"); do
   xdotool windowmove $j 0 0 windowsize $j {ecra_x} {ecra_y} || true
 done
-ffmpeg -loglevel error -y -f x11grab -framerate 10 -draw_mouse 0 -use_wallclock_as_timestamps 1 \
+ffmpeg -loglevel error -progress {saida}/progresso.txt -y -f x11grab -framerate 10 -draw_mouse 0 -use_wallclock_as_timestamps 1 \
   -video_size {ecra} -i :99 -copyts -c:v libx264 -preset veryfast -crf 16 -pix_fmt yuv420p \
   {saida}/cooja.mkv &
 filme=$!
+for i in $(seq 300); do
+  grep -q "^frame=[1-9]" {saida}/progresso.txt 2>/dev/null && break
+  sleep 0.2
+done
+grep -q "^frame=[1-9]" {saida}/progresso.txt
+touch {saida}/PRONTO
 for i in $(seq {limite}); do
   grep -q FIM {saida}/relogio.txt 2>/dev/null && break
   sleep 1
@@ -131,15 +145,13 @@ def main():
     a = p.parse_args()
 
     SAIDA.mkdir(parents=True, exist_ok=True)
-    (SAIDA / "relogio.txt").unlink(missing_ok=True)
+    for antigo in ("relogio.txt", "progresso.txt", "PRONTO"):
+        (SAIDA / antigo).unlink(missing_ok=True)
     csc_de_gravacao(PROJETO / "sim" / f"{a.nome}.csc", SAIDA / "gravacao.csc", a.velocidade)
     x, y = ECRA.split("x")
     comando = NO_CONTENTOR.format(saida=DENTRO, ecra=ECRA, ecra_x=x, ecra_y=y,
                                   limite=a.max_segundos, cauda=3)
-    subprocess.run(["docker", "run", "--rm",
-                    "--mount", f"type=bind,source={CONTIKI},destination=/home/user/contiki-ng",
-                    "-e", f"LOCAL_UID={os.getuid()}", "-e", f"LOCAL_GID={os.getgid()}",
-                    "rpl-video", "bash", "-c", comando], check=True)
+    contentor.correr("rpl-video", comando, check=True)
     print(f"gravacao em {SAIDA}")
 
 

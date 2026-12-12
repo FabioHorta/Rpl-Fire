@@ -42,6 +42,8 @@ import numpy as np                                                # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analise"))
 import logs                                                       # noqa: E402
+from gravar_cooja import RECORTE                                  # noqa: E402
+from gravar_wireshark import PROVA                                # noqa: E402
 
 DUR_FORMACAO = 16.0    # s de video: 0 s -> inicio do fogo
 DUR_FOGO = 36.0        # s de video: inicio do fogo -> fim da simulacao
@@ -56,16 +58,6 @@ LEGENDA_MIN = 7.0      # s de video que cada legenda fica, no minimo, no ecra
 # mapa, Wireshark, legenda
 TITULO, CIMA, MEIO = 0.945, 0.465, 0.1
 PASSO = 0.9            # s de video que cada salto leva a desenhar no painel do radio
-# Recorte de cada ecra do Wireshark: largura (px), linhas do detalhe a marcar
-# (px do PNG) e o que dizer sobre a marca
-PROVA = {
-    "dio": (990, 349, 366, "Marcado: código 1 = DIO. Destino ff02::1a = todos os vizinhos."),
-    "nevoa": (780, 366, 383, "Marcado: o texto da mensagem (D = leitura)."),
-    "alarme": (780, 366, 383, "Marcado: o texto da mensagem (A = alarme)."),
-    "ack": (780, 264, 349, "Marcado: o caminho que a raiz escreveu, nó a nó."),
-    "reparar": (990, 366, 383, "Marcado: o endereço do novo pai (acaba no n.º, em hexadecimal)."),
-    "isolado": (990, 349, 366, "Marcado: código 0 = DIS, enviado a todos os vizinhos."),
-}
 
 COR = {"raiz": "#257de0", "verde": "#2e9d4f", "amarelo": "#f2c200",
        "cinzento": "#9aa0a6", "laranja": "#f47230", "vermelho": "#d62828"}
@@ -206,7 +198,6 @@ class Gravacao:
     """Fotogramas da janela da rede gravados por gravar_cooja.py, procurados
     pelo tempo simulado atraves do relogio.txt."""
     FPS = 10
-    RECORTE = "948:664:6:98"      # so o desenho da rede, sem menus
 
     def __init__(self, pasta):
         pasta = Path(pasta)
@@ -218,7 +209,7 @@ class Gravacao:
              "csv=p=0", pasta / "cooja.mkv"], capture_output=True, text=True, check=True).stdout)
         self.temp = tempfile.TemporaryDirectory()
         subprocess.run(["ffmpeg", "-loglevel", "error", "-i", pasta / "cooja.mkv",
-                        "-vf", f"fps={self.FPS},crop={self.RECORTE}", "-q:v", "2",
+                        "-vf", f"fps={self.FPS},crop={RECORTE}", "-q:v", "2",
                         f"{self.temp.name}/%06d.jpg"], check=True)
         self.n = len(list(Path(self.temp.name).glob("*.jpg")))
         self.ultimo = (None, None)
@@ -280,12 +271,14 @@ class Animacao:
         def primeiro(tipo, por_omissao):
             return next((t for t, _, k, _ in self.eventos if k == tipo), por_omissao)
         v = self.relogio.video
+        nevoa = len({n for _, n, k, _ in self.eventos if k == "S_FOG"})
+        quantos = {1: "um sensor", 2: "dois sensores"}.get(nevoa, f"{nevoa} sensores")
         inicio = v(self.fogo["inicio_s"])
         textos = [
             (0.0, "dio", "A raiz anuncia-se com mensagens DIO e cada sensor escolhe um pai (as setas):\n"
                          "é a árvore do RPL (DODAG). As leituras sobem por ela, de pai em pai."),
             (inicio - LEGENDA_MIN, "nevoa",
-             "Nevoeiro em dois sensores (cinzento): há “fumo”, mas não há calor nem ar seco.\n"
+             f"Nevoeiro em {quantos} (cinzento): há “fumo”, mas não há calor nem ar seco.\n"
              "A fusão dos três sensores não dá alarme."),
             (inicio, "alarme", "Começa o fogo, longe da raiz. O sensor que o deteta envia um alarme (A),\n"
                                "que sobe pela árvore."),

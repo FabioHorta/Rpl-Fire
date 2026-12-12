@@ -17,22 +17,31 @@ Uso (a partir de examples/rpl-fire, com a imagem do gravar_cooja.py):
 """
 import argparse
 import json
-import os
 import shlex
-import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from gravar_cooja import CONTIKI, PROJETO
-
-sys.path.insert(0, str(PROJETO / "analise"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analise"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
+import contentor                                                   # noqa: E402
 import logs                                                        # noqa: E402
+from contentor import PROJETO                                      # noqa: E402
 
 SIMULACAO = "demo-covilha-redundante"
 SAIDA = PROJETO / "animacao" / "saida" / "wireshark"
-DENTRO = "/home/user/contiki-ng/" + str(SAIDA.relative_to(CONTIKI))
+DENTRO = contentor.dentro(SAIDA)
 ECRA = (1600, 420)          # janela larga e baixa: a faixa de baixo do video
+# Recorte de cada ecra do Wireshark: largura (px), linhas do detalhe a marcar
+# (px do PNG) e o que dizer sobre a marca
+PROVA = {
+    "dio": (990, 349, 366, "Marcado: código 1 = DIO. Destino ff02::1a = todos os vizinhos."),
+    "nevoa": (780, 366, 383, "Marcado: o texto da mensagem (D = leitura)."),
+    "alarme": (780, 366, 383, "Marcado: o texto da mensagem (A = alarme)."),
+    "ack": (780, 264, 349, "Marcado: o caminho que a raiz escreveu, nó a nó."),
+    "reparar": (990, 366, 383, "Marcado: o endereço do novo pai (acaba no n.º, em hexadecimal)."),
+    "isolado": (990, 349, 366, "Marcado: código 0 = DIS, enviado a todos os vizinhos."),
+}
 
 
 def momentos(corrida):
@@ -63,7 +72,6 @@ def ecras(corrida):
                     f"frame.time_relative > {reconv - 20:.0f}", "End shift+Right End"),
         "isolado": (f"icmpv6.type == 155 && icmpv6.code == 0 && "
                     f"frame.time_relative > {inicio + 600}", abre),
-        "resumo":  (dados + '"A "', abre),
     }
 
 
@@ -260,10 +268,7 @@ def csc_com_captura():
 
 
 def no_contentor(comando, **opcoes):
-    return subprocess.run(["docker", "run", "--rm",
-                    "--mount", f"type=bind,source={CONTIKI},destination=/home/user/contiki-ng",
-                    "-e", f"LOCAL_UID={os.getuid()}", "-e", f"LOCAL_GID={os.getgid()}",
-                    "rpl-video", "bash", "-c", comando], check=True, **opcoes)
+    return contentor.correr("rpl-video", comando, check=True, **opcoes)
 
 
 def capturar():

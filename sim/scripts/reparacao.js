@@ -101,6 +101,11 @@ while(true) {
     if(CENARIO == "D") {
       ok = ok && (noroute > 0);
     }
+    /* E so faz sentido se a detecao cair depois da quebra: o fogo e enviado
+       16 s antes porque o sensor demora cerca de 17 s (sensor-node.c) */
+    if(CENARIO == "E") {
+      ok = ok && (tDetect > T_EVENTO);
+    }
     if(ok) { log.testOK(); } else { log.testFailed(); }
   }
 

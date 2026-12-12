@@ -167,7 +167,16 @@ while(true) {
       log.log("CTRL " + b + " dio=" + ctrl[b].dio + " dao=" + ctrl[b].dao
               + " daoack=" + ctrl[b].daoack + " dis=" + ctrl[b].dis + "\n");
     }
-    log.testOK();
+    /* As mensagens RPL sao contadas pelo texto dos logs do Contiki-NG: se o
+       texto mudar, a contagem fica a zero e a corrida falha */
+    var nDio = 0;
+    for(var b in ctrl) { nDio += ctrl[b].dio; }
+    if(nDio == 0) {
+      log.log("ERRO: nenhum DIO contado nos logs do RPL\n");
+      log.testFailed();
+    } else {
+      log.testOK();
+    }
   }
 
   /* Mensagens de controlo do RPL (RPL Lite e Classic escrevem de forma

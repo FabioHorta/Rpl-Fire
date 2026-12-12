@@ -66,6 +66,7 @@ rpl-fire/
 ├── sim/
 │   ├── gen_csc.py       gera as simulações do Cooja (.csc)
 │   ├── experiencias.py  corre todas as experiências, com várias sementes
+│   ├── contentor.py     como correr um comando no contentor Docker
 │   ├── scripts/         scripts do Cooja (frente de fogo, cenários, validações);
 │   │                    comum.js é a parte partilhada
 │   ├── topologias/      posições dos nós; covilha.py e terreno.py geram a
@@ -262,7 +263,8 @@ o cenário e, no fim, escreve um resumo e `TEST OK` ou `TEST FAILED`.
 
 As simulações estão descritas numa tabela em `sim/experiencias.py`
 (`SIMULACOES`); `python3 sim/experiencias.py --gerar` volta a criá-las todas
-(menos `val3`, `val4a` e `val4b`).
+(menos `val3`, `val4a` e `val4b`). Cada `.csc` leva uma cópia do script: depois
+de mudar um `.js`, `--verificar` diz quais ficaram desatualizados.
 
 ### Gerar novas simulações
 

@@ -140,6 +140,18 @@ def rotular_barras(ax, barras, valores, fmt):
 
 
 # ---------------------------------------------------------------- figuras
+def pai_ardeu_antes(experiencia, semente, no, fire_s, detecao_s):
+    """O pai que o sensor tinha quando o fogo chegou ja tinha ardido quando
+    ele detetou o fogo? (Pode ter ardido ate antes de ser escolhido.)"""
+    pai, ardeu = None, {}
+    for tipo, t, n, campos in logs.ler(RAW / experiencia / f"s{semente}" / "COOJA.testlog"):
+        if tipo == "PARENT" and n == no and t < fire_s and campos["pai"] != "0":
+            pai = int(campos["pai"])
+        elif tipo == "S_ARDEU":
+            ardeu[n] = t
+    return pai in ardeu and ardeu[pai] < detecao_s
+
+
 def fig_entrega(tabelas):
     """Alarmes entregues (e ACK recebidos) antes de o no arder. Como o
     resultado e o mesmo em todas as configuracoes, a figura e um numero de
@@ -171,8 +183,12 @@ def fig_entrega(tabelas):
                  + ("; o ACK voltou em todos estes" if todos_ack else ""),
                  fontsize=14, color=TINTA, va="center")
         nos_f = " e ".join(str(n) for n in sorted(falhados))
-        fig.text(0.02, 0.08, f"Os que falham (sensores {nos_f}) detetam o fogo no mesmo instante "
-                 "em que o pai arde e ardem antes de terem pai novo.", fontsize=12, color=TINTA_2)
+        porque = ""
+        if all(pai_ardeu_antes(c, r.semente, r.no, r.fire_s, r.detecao_s)
+               for c, t in tabelas.items() for r in t[0][t[0].entregue == 0].itertuples()):
+            porque = (": o pai ardeu antes de detetarem o fogo,\ne ardem sem voltarem a ter "
+                      "um caminho que funcione")
+        fig.text(0.02, 0.08, f"Falham os sensores {nos_f}{porque}.", fontsize=12, color=TINTA_2)
     else:
         fig.text(0.02, 0.45, " · ".join(f"{CONFIGS[r.config][0].replace(chr(10), ' ')}: "
                                          f"{r.entregue_media:.0f} %" for r in df.itertuples()),
