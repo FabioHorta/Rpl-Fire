@@ -2,6 +2,11 @@
 
 Trabalho Prático 2 de Arquitetura Avançada de Redes (UBI, 2026/27).
 
+[![Vídeo da demonstração: Cooja, mapa da Covilhã e Wireshark em simultâneo](animacao/demonstracao.png)](animacao/demonstracao.mp4)
+
+**▶ [Ver o vídeo da demonstração](animacao/demonstracao.mp4)** (60 s): o Cooja,
+o mapa da Covilhã e o que passa no rádio, ao mesmo tempo.
+
 Uma rede de sensores numa floresta deteta incêndios e envia alarmes para a
 raiz do DODAG (o *border router*), usando o RPL (RFC 6550) sobre 6LoWPAN e
 IEEE 802.15.4. A componente prática é feita em simulação, com o Contiki-NG e
@@ -13,6 +18,40 @@ Pergunta principal: **em modo non-storing, os alarmes (que sobem até à raiz)
 recuperam mais depressa do que os ACK (que descem), porque a descida depende
 de um DAO novo chegar à raiz?**
 
+**Resposta curta: sim.** No cenário E (o fogo é detetado logo a seguir a uma
+mudança de pai), em non-storing o alarme chega à raiz 3,7 s depois da deteção e
+o ACK só chega ao sensor aos 7,7 s, cerca de 4 s mais tarde. Em storing, o ACK
+chega 0,04 s depois do alarme, mas o próprio alarme demorou mais (9,3 s), com
+muita variação entre sementes (médias de 5 sementes).
+
+---
+
+## Resultados
+
+Frente de fogo numa encosta com 20 sensores, 5 sementes por configuração
+(tabelas em [`results/resumo`](results/resumo), gráficos em
+[`results/figuras`](results/figuras)):
+
+| Configuração | Alarmes entregues antes de o sensor arder | Alarme → raiz (mediana) | ACK no sensor (mediana) | Novo pai depois de o pai arder (mediana) |
+|---|---|---|---|---|
+| Non-storing, MRHOF | 90 % | 99 ms | 193 ms | 13 s |
+| Non-storing, OF0 | 90 % | 107 ms | 211 ms | 12 s |
+| Storing, MRHOF | 90 % | 101 ms | 214 ms | 8 s |
+| Storing, OF0 de passo fixo | 90 % | 91 ms | 185 ms | 14 s |
+
+![Latência do alarme e do ACK](results/figuras/2_latencia.png)
+
+![Tempo até ter pai novo](results/figuras/5_reconvergencia.png)
+
+Outros resultados:
+
+- Um sensor isolado que volta ao alcance só se religa 222 s depois, com a saída
+  da DAG por omissão (5 min); com a saída aos 60 s, religa-se em 30 s.
+- Na demonstração da Covilhã (uma corrida): o alarme chega à raiz 17 s depois de
+  o fogo chegar ao sensor, a rede leva em média 93 ms a transportá-lo, há 32 de
+  47 alarmes entregues antes de o nó arder e nenhum falso alarme com nevoeiro.
+  Com a frente a 0,3 m/s (hipótese), sobram cerca de 27 min até à primeira casa.
+
 ---
 
 ## Conteúdo
@@ -21,12 +60,14 @@ de um DAO novo chegar à raiz?**
 rpl-fire/
 ├── root-node.c          raiz do DODAG: recebe leituras e alarmes, responde com ACK
 ├── sensor-node.c        sensor: temperatura, fumo e humidade simulados, alarme com retransmissão
+├── rpl-fire.h           portos UDP e formato das mensagens sensor ↔ raiz
 ├── project-conf.h       configuração do RPL (função objetivo, modo de operação)
 ├── Makefile             variantes de compilação (OF, MOP, SAIR)
 ├── sim/
 │   ├── gen_csc.py       gera as simulações do Cooja (.csc)
 │   ├── experiencias.py  corre todas as experiências, com várias sementes
-│   ├── scripts/         scripts do Cooja (frente de fogo, cenários, validações)
+│   ├── scripts/         scripts do Cooja (frente de fogo, cenários, validações);
+│   │                    comum.js é a parte partilhada
 │   ├── topologias/      posições dos nós; covilha.py e terreno.py geram a
 │   │                    topologia da Covilhã (relevo real e OpenStreetMap);
 │   │                    rede.py calcula os saltos até à raiz
@@ -36,7 +77,11 @@ rpl-fire/
 │   ├── analisar.py      lê os logs e gera os gráficos e as tabelas
 │   └── logs.py          leitor dos logs (usado pela análise e pela animação)
 ├── animacao/
-│   └── animar.py        vídeo da demonstração, a partir do log de uma corrida
+│   ├── animar.py        vídeo da demonstração, a partir do log de uma corrida
+│   ├── gravar_cooja.py      grava a janela da rede do Cooja
+│   ├── gravar_wireshark.py  captura os pacotes, fotografa o Wireshark e traduz-os
+│   ├── Dockerfile           imagem para as duas gravações
+│   └── demonstracao.mp4     o vídeo (e demonstracao.png, a capa)
 └── results/
     ├── raw/             logs das corridas (não versionados; gerados por experiencias.py)
     ├── figuras/         gráficos para o póster (PNG e PDF)
@@ -53,6 +98,7 @@ rpl-fire/
 | Docker | qualquer recente | imagem `contiker/contiki-ng` (compilador e Cooja) |
 | git | 2.53 | este repositório usa SHA-256; é preciso um git recente para o clonar |
 | Python 3 + pandas + matplotlib | pandas 2.3, matplotlib 3.10 | análise e gráficos |
+| ffmpeg | qualquer recente | só para refazer o vídeo |
 | Wireshark | qualquer recente | ver os pacotes capturados no Cooja |
 
 No Ubuntu: `sudo apt install python3-pandas python3-matplotlib wireshark`.
@@ -214,6 +260,10 @@ escolher a velocidade (20X é bom para ver) e Start.
 Cada simulação tem um script (janela "Simulation script editor") que conduz
 o cenário e, no fim, escreve um resumo e `TEST OK` ou `TEST FAILED`.
 
+As simulações estão descritas numa tabela em `sim/experiencias.py`
+(`SIMULACOES`); `python3 sim/experiencias.py --gerar` volta a criá-las todas
+(menos `val3`, `val4a` e `val4b`).
+
 ### Gerar novas simulações
 
 ```bash
@@ -266,6 +316,38 @@ Métricas: alarmes entregues e ACK recebidos antes de o sensor arder; latência
 deteção → raiz e deteção → ACK; latência por número de saltos; tempo de
 reconvergência dos sensores que perdem o pai; mensagens de controlo RPL (DIO,
 DAO, DIS) ao longo do tempo; tamanho da tabela de rotas da raiz.
+
+---
+
+## Refazer o vídeo
+
+O [vídeo](animacao/demonstracao.mp4) mostra o cenário da Covilhã. A partir de
+`examples/rpl-fire` (precisa de `ffmpeg`):
+
+```bash
+docker build -t rpl-video animacao          # só da primeira vez
+
+# 1. correr a simulação, para ter o COOJA.testlog
+d=results/raw/demo-covilha-redundante/r2
+mkdir -p $d && cp sim/demo-covilha-redundante.csc $d/sim.csc
+e=/home/user/contiki-ng/examples/rpl-fire
+docker run --rm --mount type=bind,source="$(cd ../.. && pwd)",destination=/home/user/contiki-ng \
+  -e LOCAL_UID=$(id -u) -e LOCAL_GID=$(id -g) contiker/contiki-ng bash -c \
+  "cd $e && cooja --args='--no-gui --contiki=/home/user/contiki-ng --logdir=$e/$d $e/$d/sim.csc'"
+
+# 2. gravar o Cooja e o Wireshark (um de cada vez)
+python3 animacao/gravar_cooja.py demo-covilha-redundante
+python3 animacao/gravar_wireshark.py $d
+
+# 3. juntar tudo
+python3 animacao/animar.py $d --mapa sim/topologias/covilha-redundante \
+    --gravacao animacao/saida/gravacao --wireshark animacao/saida/wireshark \
+    --video animacao/saida/video-final.mp4
+
+# 4. versão pequena, a que está no repositório
+ffmpeg -y -i animacao/saida/video-final.mp4 -c:v libx264 -preset slow -crf 27 \
+    -pix_fmt yuv420p -movflags +faststart animacao/demonstracao.mp4
+```
 
 ---
 
