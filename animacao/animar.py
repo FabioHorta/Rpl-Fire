@@ -5,13 +5,15 @@ real no Cooja: posicoes, pais, alarmes, ACKs e nos que ardem vem todos do
 COOJA.testlog e do sim.csc da corrida; o mapa (relevo, casas, vegetacao,
 bombeiros) vem dos ficheiros gerados por sim/topologias/covilha.py.
 
-Cada fotograma tem 1920x1080:
-  - metade esquerda reservada para a gravacao do Cooja (junta-se depois com
-    o ffmpeg);
-  - metade direita: o mapa, os nos com as cores do Cooja, as setas
+Cada fotograma tem 1920x1080, com as tres vistas ao mesmo tempo:
+  - em cima, a esquerda: a janela da rede do Cooja (gravar_cooja.py, --gravacao);
+  - em cima, a direita: o mapa, os nos com as cores do Cooja, as setas
     filho -> pai do RPL, a frente de fogo e um pulso a subir (alarme) e a
     descer (ACK);
-  - faixa em baixo: tempo simulado, ultimos eventos e contadores.
+  - ao meio: o que passa no radio na fase que a legenda explica (dados de
+    gravar_wireshark.py, --wireshark): o caminho salto a salto, a mensagem
+    traduzida e o recorte do Wireshark que o prova;
+  - em baixo: a legenda. O tempo simulado e os contadores ficam no titulo.
 
 O tempo do video nao e linear: a formacao da arvore (0 s ate ao inicio do
 fogo) e o fogo tem duracoes de video fixas, e no fim o resumo fica parado.
@@ -19,12 +21,15 @@ fogo) e o fogo tem duracoes de video fixas, e no fim o resumo fica parado.
 Uso (a partir de examples/rpl-fire):
     python3 animacao/animar.py results/raw/demo-covilha-redundante/r2 \\
         --mapa sim/topologias/covilha-redundante --imagens 100 200 3000 fim
-    python3 animacao/animar.py ... --video animacao/saida/animacao.mp4
+    python3 animacao/animar.py ... --gravacao animacao/saida/gravacao \\
+        --wireshark animacao/saida/wireshark --video animacao/saida/video-final.mp4
 """
 import argparse
 import json
 import math
+import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -38,14 +43,29 @@ import numpy as np                                                # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analise"))
 import logs                                                       # noqa: E402
 
-DUR_FORMACAO = 8.0     # s de video: 0 s -> inicio do fogo
-DUR_FOGO = 32.0        # s de video: inicio do fogo -> fim da simulacao
-DUR_RESUMO = 5.0       # s de video: resumo final parado
+DUR_FORMACAO = 16.0    # s de video: 0 s -> inicio do fogo
+DUR_FOGO = 36.0        # s de video: inicio do fogo -> fim da simulacao
+DUR_RESUMO = 8.0       # s de video: resumo final parado
 FPS = 30
 # A rede leva ~0,1-0,5 s a levar o alarme: invisivel a esta velocidade. O
 # pulso e ilustrativo e dura PULSO_V segundos DE VIDEO; os numeros mostrados
 # sao os reais, tirados do log.
-PULSO_V = 0.8
+PULSO_V = 1.2
+LEGENDA_MIN = 7.0      # s de video que cada legenda fica, no minimo, no ecra
+# Zonas do fotograma (fracao da altura), de cima para baixo: titulo, Cooja e
+# mapa, Wireshark, legenda
+TITULO, CIMA, MEIO = 0.945, 0.465, 0.1
+PASSO = 0.9            # s de video que cada salto leva a desenhar no painel do radio
+# Recorte de cada ecra do Wireshark: largura (px), linhas do detalhe a marcar
+# (px do PNG) e o que dizer sobre a marca
+PROVA = {
+    "dio": (990, 349, 366, "Marcado: código 1 = DIO. Destino ff02::1a = todos os vizinhos."),
+    "nevoa": (780, 366, 383, "Marcado: o texto da mensagem (D = leitura)."),
+    "alarme": (780, 366, 383, "Marcado: o texto da mensagem (A = alarme)."),
+    "ack": (780, 264, 349, "Marcado: o caminho que a raiz escreveu, nó a nó."),
+    "reparar": (990, 366, 383, "Marcado: o endereço do novo pai (acaba no n.º, em hexadecimal)."),
+    "isolado": (990, 349, 366, "Marcado: código 0 = DIS, enviado a todos os vizinhos."),
+}
 
 COR = {"raiz": "#257de0", "verde": "#2e9d4f", "amarelo": "#f2c200",
        "cinzento": "#9aa0a6", "laranja": "#f47230", "vermelho": "#d62828"}
@@ -89,7 +109,6 @@ class Estado:
         self.pai, self.alcance, self.nevoeiro = {}, {}, set()
         self.pendente, self.confirmado, self.ardeu = set(), set(), set()
         self.txa, self.rxa, self.ack = {}, {}, {}
-        self.recentes = []           # (t, texto, cor) para a faixa de baixo
         for (te, n, tipo, a) in eventos:
             if te > t:
                 break
@@ -98,9 +117,6 @@ class Estado:
             elif tipo == "REACH":
                 self.alcance[n] = a["alcance"] == "1"
             elif tipo == "S_FOG":
-                if not self.nevoeiro:
-                    self.recentes.append([te, "", COR["cinzento"]])
-                    self._nevoeiro_ev = self.recentes[-1]
                 self.nevoeiro.add(n)
             elif tipo == "TXA" and n not in self.txa:
                 self.txa[n] = te
@@ -109,22 +125,12 @@ class Estado:
                 s = int(a["id"])
                 if s not in self.rxa:
                     self.rxa[s] = te
-                    lat = (te - self.txa.get(s, te)) * 1000
-                    self.recentes.append([te, f"Alarme do nó {s} chegou à raiz: "
-                                              f"{lat:.0f} ms, {a['saltos']} saltos", COR["laranja"]])
             elif tipo == "ACK" and n not in self.ack:
                 self.ack[n] = te
                 self.pendente.discard(n)
                 self.confirmado.add(n)
             elif tipo == "S_ARDEU":
                 self.ardeu.add(n)
-                self.recentes.append([te, f"Nó {n} ardeu", TINTA])
-            elif tipo == "RECONV":
-                self.recentes.append([te, f"Nó {n} perdeu o pai {a['perdeu']}: novo pai "
-                                          f"{a['novo']} em {float(a['dt_s']):.0f} s", COR["verde"]])
-        if self.nevoeiro:
-            lista = " e ".join(str(n) for n in sorted(self.nevoeiro))
-            self._nevoeiro_ev[1] = f"Nevoeiro nos nós {lista}: o fumo sobe, mas a fusão não dá alarme"
 
     def cor(self, n):
         if n == 1:
@@ -195,9 +201,41 @@ def hms(t):
     return f"{int(t // 60):3d} min {int(t % 60):02d} s"
 
 
+# ---------------------------------------------------------------- gravacao do Cooja
+class Gravacao:
+    """Fotogramas da janela da rede gravados por gravar_cooja.py, procurados
+    pelo tempo simulado atraves do relogio.txt."""
+    FPS = 10
+    RECORTE = "948:664:6:98"      # so o desenho da rede, sem menus
+
+    def __init__(self, pasta):
+        pasta = Path(pasta)
+        linhas = [ln.split() for ln in (pasta / "relogio.txt").read_text().splitlines()]
+        relogio = [(int(c[0]) / 1e6, int(c[1]) / 1000) for c in linhas if len(c) == 2]
+        self.sim, self.real = map(np.array, zip(*relogio))
+        self.inicio = float(subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of",
+             "csv=p=0", pasta / "cooja.mkv"], capture_output=True, text=True, check=True).stdout)
+        self.temp = tempfile.TemporaryDirectory()
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-i", pasta / "cooja.mkv",
+                        "-vf", f"fps={self.FPS},crop={self.RECORTE}", "-q:v", "2",
+                        f"{self.temp.name}/%06d.jpg"], check=True)
+        self.n = len(list(Path(self.temp.name).glob("*.jpg")))
+        self.ultimo = (None, None)
+
+    def fotograma(self, t):
+        """Imagem da rede no instante simulado t (s)."""
+        real = np.interp(t, self.sim, self.real)
+        i = min(max(int(round((real - self.inicio) * self.FPS)) + 1, 1), self.n)
+        if i != self.ultimo[0]:
+            self.ultimo = (i, plt.imread(f"{self.temp.name}/{i:06d}.jpg"))
+        return self.ultimo[1]
+
+
 # ---------------------------------------------------------------- desenho
 class Animacao:
-    def __init__(self, pasta, mapa):
+    def __init__(self, pasta, mapa, gravacao=None, wireshark=None):
+        self.gravacao = Gravacao(gravacao) if gravacao else None
         pasta = Path(pasta)
         self.pos = ler_posicoes(pasta / "sim.csc")
         self.fogo, self.eventos, self.resumo = ler_log(pasta / "COOJA.testlog")
@@ -214,7 +252,7 @@ class Animacao:
         self.sombra = LightSource(azdeg=315, altdeg=45).hillshade(self.z, vert_exag=2, dx=m, dy=m)
         xs = [p[0] for p in self.pos.values()] + [self.bomb[0]]
         ys = [p[1] for p in self.pos.values()] + [self.bomb[1]]
-        self.lim = (min(xs) - 150, max(xs) + 150, min(ys) - 150, max(ys) + 150)
+        self.lim = (min(xs) - 150, max(xs) + 150, min(ys) - 420, max(ys) + 150)
         self.r_no = (self.lim[1] - self.lim[0]) / 110        # raio dos nos no mapa (m)
         # Quando o fogo chega a primeira casa (frente circular a velocidade constante)
         ig = self.fogo["ignicao"]
@@ -229,35 +267,176 @@ class Animacao:
                 fogo_em.setdefault(n, te)
             elif tipo == "DETECT" and n not in fogo_em:
                 self.falsos += 1
+        self.legendas = self._legendas()
+        self.radio, self.ecras = {}, {}
+        if wireshark:
+            self.radio = json.loads((Path(wireshark) / "explicacao.json").read_text())
+            self.ecras = {nome: plt.imread(Path(wireshark) / f"{nome}.png") for nome in PROVA}
         self.fig = plt.figure(figsize=(19.2, 10.8), dpi=100, facecolor=FUNDO)
+
+    def _legendas(self):
+        """[(s de video em que aparece, ecra do Wireshark, texto)]. Os instantes
+        vem dos acontecimentos do log; cada uma fica pelo menos LEGENDA_MIN."""
+        def primeiro(tipo, por_omissao):
+            return next((t for t, _, k, _ in self.eventos if k == tipo), por_omissao)
+        v = self.relogio.video
+        inicio = v(self.fogo["inicio_s"])
+        textos = [
+            (0.0, "dio", "A raiz anuncia-se com mensagens DIO e cada sensor escolhe um pai (as setas):\n"
+                         "é a árvore do RPL (DODAG). As leituras sobem por ela, de pai em pai."),
+            (inicio - LEGENDA_MIN, "nevoa",
+             "Nevoeiro em dois sensores (cinzento): há “fumo”, mas não há calor nem ar seco.\n"
+             "A fusão dos três sensores não dá alarme."),
+            (inicio, "alarme", "Começa o fogo, longe da raiz. O sensor que o deteta envia um alarme (A),\n"
+                               "que sobe pela árvore."),
+            (v(primeiro("RXA", self.fogo["inicio_s"])), "ack",
+             "A raiz avisa os bombeiros (Internet não simulada) e responde com um ACK,\n"
+             "com o caminho completo escrito no pacote (modo non-storing)."),
+            (v(primeiro("RECONV", self.fogo["fim_s"])), "reparar",
+             "Quando um nó arde, os filhos perdem o pai. O RPL escolhe outro e avisa\n"
+             "a raiz (DAO): a árvore repara-se sozinha."),
+            (inicio + 0.6 * DUR_FOGO, "isolado",
+             "Limite: se o fogo cortar todos os caminhos, os sensores para lá da frente\n"
+             "ficam isolados. Pedem vizinhos (DIS), mas os alarmes não chegam."),
+            (DUR_FORMACAO + DUR_FOGO, "resumo",
+             "O RPL organiza e repara a rede sozinho e leva o alarme à raiz em cerca de um décimo de segundo.\n"
+             "Os sensores isolados pelo fogo continuam a ser o ponto fraco."),
+        ]
+        saida, livre = [], 0.0
+        for t, nome, texto in sorted(textos):
+            t = max(t, livre)
+            saida.append((t, nome, texto))
+            livre = t + LEGENDA_MIN
+        return saida
+
+    def _legenda_baixo(self, tv):
+        _, _, texto = [x for x in self.legendas if x[0] <= tv][-1]
+        ax = self.fig.add_axes([0, 0, 1, MEIO])
+        ax.set_axis_off()
+        ax.add_patch(Rectangle((0, 0), 1, 1, color=TINTA))
+        ax.text(0.5, 0.5, texto, ha="center", va="center", color="white", fontsize=23,
+                linespacing=1.35)
+
+    def _radio(self, tv):
+        """Painel do meio: o que passa no radio na fase da legenda atual."""
+        t0, fase, _ = [x for x in self.legendas if x[0] <= tv][-1]
+        if fase not in self.radio:
+            return
+        f = self.radio[fase]
+        larg, alt = 1920, round((CIMA - MEIO - 0.006) * 1080)     # coordenadas em pixeis
+        ax = self.fig.add_axes([0, MEIO, 1, CIMA - MEIO - 0.006])
+        ax.set_axis_off()
+        ax.add_patch(Rectangle((0, 0), larg, alt, color="white"))
+
+        def texto(x, y, s, **k):
+            ax.text(x, y, s, va="center", **{"color": TINTA, "fontsize": 15, **k})
+
+        texto(30, 30, f["titulo"], fontsize=24, weight="bold")
+        cor = {"dio": COR["raiz"], "nevoa": COR["cinzento"], "alarme": COR["laranja"],
+               "ack": COR["vermelho"], "reparar": COR["verde"], "isolado": COR["amarelo"],
+               "resumo": TINTA}[fase]
+
+        # o caminho: os saltos aparecem um a um, na ordem em que aconteceram
+        nos = f["nos"]
+        passo = min(235, 940 / max(len(nos) - 1, 1))
+        feito = (tv - t0 - 0.6) / PASSO
+        for i, no in enumerate(nos):
+            x = 80 + i * passo
+            aceso = 1.0 if feito >= i else 0.2
+            fundo = (COR["raiz"] if no == "raiz" else COR["cinzento"] if no == "?"
+                     else cor if i == 0 else COR["verde"])
+            ax.add_patch(Circle((x, 130), 36, color=fundo, alpha=aceso, zorder=3))
+            texto(x, 130, no, ha="center", color="white", weight="bold", fontsize=17, zorder=4)
+            if "debaixo" in f and feito >= i:
+                texto(x, 182, f["debaixo"][i], ha="center", fontsize=14)
+            if i == len(nos) - 1:
+                break
+            a, b, parte = x + 42, x + passo - 42, min(max(feito - i, 0), 1)
+            sem_resposta = nos[i + 1] == "?"
+            ax.plot([a, b], [130, 130], color="#d8d6cf", lw=3, zorder=1,
+                    ls="--" if sem_resposta else "-")
+            if parte > 0 and not sem_resposta:
+                ax.annotate("", xy=(a + (b - a) * parte, 130), xytext=(a, 130), zorder=2,
+                            arrowprops=dict(arrowstyle="-|>", lw=4, color=cor, shrinkA=0,
+                                            shrinkB=0, mutation_scale=22))
+            if f["notas"][i] and parte > 0:
+                texto(x + passo / 2, 88, f["notas"][i], ha="center", fontsize=13,
+                      color=COR["vermelho"])
+        rodape_y = 215 if nos else 110
+        texto(30, rodape_y, f["rodape"], color=TINTA_2)
+
+        # o que vai dentro da mensagem, campo a campo
+        campos = f["campos"]
+        total = 1080 if fase in PROVA else larg - 60
+        cada = total / len(campos)
+        topo = 265 if nos else 170
+        texto(30, topo - 22, "O que vai dentro:" if nos else "Por tipo:", weight="bold",
+              fontsize=16)
+        for i, (valor, significa) in enumerate(campos):
+            x = 30 + i * cada
+            ax.add_patch(FancyBboxPatch((x + 8, topo + 2), cada - 24, 46,
+                                        boxstyle="round,pad=4", fc=FUNDO, ec=cor))
+            texto(x + cada / 2 - 4, topo + 25, valor, ha="center", fontsize=21, weight="bold")
+            texto(x + cada / 2 - 4, topo + 75, significa, ha="center", fontsize=14)
+
+        # a prova: as primeiras linhas do Wireshark e a parte do pacote que interessa
+        if fase in PROVA:
+            w, y0, y1, legenda = PROVA[fase]
+            img = self.ecras[fase]
+            recorte = np.vstack([img[92:180, :w], img[y0:y1, :w]])
+            px, py, pw = 1140, 90, 750
+            ph = pw * recorte.shape[0] / recorte.shape[1]
+            texto(px, 66, f"No Wireshark (pacote {f['pacote']} desta simulação):", weight="bold")
+            ax.imshow(recorte, extent=(px, px + pw, py + ph, py), aspect="auto", zorder=2)
+            ax.add_patch(Rectangle((px, py), pw, ph, fill=False, ec="#d8d6cf", lw=2, zorder=3))
+            marca = ph * (y1 - y0) / recorte.shape[0]
+            ax.add_patch(Rectangle((px + 2, py + ph - marca), pw * 345 / w, marca, fill=False,
+                                   ec=COR["vermelho"], lw=3, zorder=4))
+            texto(px, py + ph + 28, legenda, color=TINTA_2, fontsize=14)
+        ax.set_xlim(0, larg)
+        ax.set_ylim(alt, 0)
 
     def desenhar(self, tv):
         t = self.relogio.sim(tv)
         e = Estado(self.eventos, t)
         self.fig.clear()
-        self._cooja_reservado()
-        self._titulo()
+        self._cooja(t)
+        self._titulo(tv, t, e)
         self._mapa(tv, t, e)
-        self._faixa(tv, t, e)
+        self._radio(tv)
+        self._legenda_baixo(tv)
         if tv > DUR_FORMACAO + DUR_FOGO:
             self._resumo(e)
 
-    def _cooja_reservado(self):
-        ax = self.fig.add_axes([0, 0.185, 0.5, 0.745])
+    def _cooja(self, t):
+        ax = self.fig.add_axes([0, CIMA, 0.5, TITULO - CIMA])
         ax.set_axis_off()
-        ax.add_patch(Rectangle((0, 0), 1, 1, color="#e4e2dc"))
-        ax.text(0.5, 0.5, "Cooja (gravação)", ha="center", va="center", color=TINTA_2, fontsize=20)
+        if self.gravacao is None:
+            ax.add_patch(Rectangle((0, 0), 1, 1, color="#e4e2dc"))
+            ax.text(0.5, 0.5, "Cooja (gravação)", ha="center", va="center",
+                    color=TINTA_2, fontsize=20)
+            return
+        ax.imshow(self.gravacao.fotograma(t), aspect="equal", interpolation="antialiased")
+        ax.text(0.015, 0.975, "Cooja: simulador do Contiki-NG (gravação)", transform=ax.transAxes,
+                va="top", fontsize=13, weight="bold", color=TINTA)
 
-    def _titulo(self):
-        ax = self.fig.add_axes([0, 0.93, 1, 0.07])
+    def _titulo(self, tv, t, e):
+        ax = self.fig.add_axes([0, TITULO, 1, 1 - TITULO])
         ax.set_axis_off()
-        ax.text(0.012, 0.5, "RPL na deteção de incêndios: Covilhã, interface urbano-florestal",
-                va="center", fontsize=22, weight="bold", color=TINTA)
-        ax.text(0.988, 0.5, "esquerda: Cooja  ·  direita: reconstrução a partir do log",
-                va="center", ha="right", fontsize=13, color=TINTA_2)
+        ax.text(0.012, 0.5, "RPL na deteção de incêndios  ·  Covilhã",
+                va="center", fontsize=21, weight="bold", color=TINTA)
+        v = self.relogio.vezes(tv)
+        ax.text(0.988, 0.5, f"{hms(t)} simulados {f'(×{v:.0f})' if v else '(fim)'}   ·   "
+                f"{len(e.rxa)}/{len(self.nos) - 1} alarmes na raiz   ·   {len(e.ardeu)} nós ardidos",
+                va="center", ha="right", fontsize=16, color=TINTA)
 
     def _mapa(self, tv, t, e):
-        ax = self.fig.add_axes([0.5, 0.185, 0.5, 0.745])
+        ax = self.fig.add_axes([0.5, CIMA, 0.5, TITULO - CIMA])
+        ax.text(0.015, 0.975, "Python: mapa desenhado a partir do log do Cooja",
+                transform=ax.transAxes, va="top", fontsize=13, weight="bold", color=TINTA,
+                zorder=12, bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="none"))
+        ax.text(0.015, 0.015, "© OpenStreetMap (ODbL); relevo SRTM", transform=ax.transAxes,
+                fontsize=9, color=TINTA_2, zorder=12)
         ax.set_facecolor(FUNDO)
         ax.imshow(self.sombra, cmap="Greys_r", extent=self.ext, alpha=0.45, zorder=0)
         cs = ax.contour(np.linspace(self.ext[0], self.ext[1], self.z.shape[1]),
@@ -331,8 +510,8 @@ class Animacao:
         # Primeiro alarme: aviso aos bombeiros
         if e.rxa:
             t1 = min(e.rxa.values())
-            if t >= t1:
-                ax.text(0.5, 0.97, f"ALARME → bombeiros  ·  fogo na 1.ª casa ~"
+            if t >= t1 and tv <= DUR_FORMACAO + DUR_FOGO:
+                ax.text(0.5, 0.9, f"ALARME → bombeiros  ·  fogo na 1.ª casa ~"
                         f"{(self.t_casas - t1) / 60:.0f} min depois (a {pt(self.fogo['velocidade'])} m/s)",
                         transform=ax.transAxes, ha="center", va="top", fontsize=14, weight="bold",
                         color="white", zorder=10,
@@ -385,42 +564,12 @@ class Animacao:
             ax.text(x0 + 0.02, y, txt, transform=ax.transAxes, va="center", fontsize=11,
                     color=TINTA, zorder=11)
 
-    def _faixa(self, tv, t, e):
-        ax = self.fig.add_axes([0, 0, 1, 0.185])
-        ax.set_axis_off()
-        ax.add_patch(Rectangle((0, 0), 1, 1, color="#ffffff"))
-        ax.plot([0, 1], [1, 1], color="#d8d6cf", lw=2)
-        ax.text(0.012, 0.68, hms(t), fontsize=28, weight="bold", color=TINTA,
-                family="monospace", va="center")
-        v = self.relogio.vezes(tv)
-        ax.text(0.012, 0.28, f"tempo simulado  ·  ×{v:.0f}" if v else "tempo simulado  ·  fim",
-                fontsize=13, color=TINTA_2, va="center")
-        ax.text(0.988, 0.06, "Mapa: © contribuidores do OpenStreetMap (ODbL); relevo SRTM",
-                ha="right", fontsize=9, color=TINTA_2)
-        # ultimos eventos: os dos ultimos ~2 s de video
-        janela = 2.0 * self.relogio.vezes(tv) if v else 1e9
-        ultimos = [r for r in e.recentes if t - r[0] < max(janela, 20)][-3:][::-1]
-        for i, (te, txt, cor) in enumerate(ultimos):
-            y = 0.75 - i * 0.27
-            ax.add_patch(Rectangle((0.205, y - 0.09), 0.006, 0.18, color=cor))
-            ax.text(0.218, y, txt, fontsize=15 if i == 0 else 13, va="center",
-                    color=TINTA if i == 0 else TINTA_2, weight="bold" if i == 0 else "normal")
-        sensores = len(self.nos) - 1
-        lat = [(e.rxa[s] - e.txa[s]) * 1000 for s in e.rxa if s in e.txa]
-        cont = [(f"{len(e.rxa)}/{sensores}", "alarmes na raiz"),
-                (f"{np.median(lat):.0f} ms" if lat else "–", "latência mediana"),
-                (f"{len(e.ardeu)}", "nós ardidos")]
-        for i, (val, txt) in enumerate(cont):
-            x = 0.72 + i * 0.095
-            ax.text(x, 0.62, val, fontsize=24, weight="bold", color=TINTA, ha="center", va="center")
-            ax.text(x, 0.28, txt, fontsize=12, color=TINTA_2, ha="center", va="center")
-
     def _resumo(self, e):
         r = self.resumo
-        ax = self.fig.add_axes([0.52, 0.33, 0.345, 0.50])   # nao tapa a legenda
+        ax = self.fig.add_axes([0.575, 0.48, 0.365, 0.45])   # sobre o mapa
         ax.set_axis_off()
         ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0.02",
-                                    fc="#ffffff", ec="#d8d6cf", lw=2, alpha=0.97))
+                                    fc="#ffffff", ec="#d8d6cf", lw=2))
         ax.text(0.06, 0.89, "Resultado desta simulação", fontsize=22, weight="bold", color=TINTA)
         t1 = min(e.rxa.values()) if e.rxa else None
         espera = t1 - self.fogo["inicio_s"] if t1 else None
@@ -454,11 +603,13 @@ def main():
     p.add_argument("--mapa", required=True,
                    help="prefixo dos ficheiros do mapa (ex.: sim/topologias/covilha-redundante)")
     p.add_argument("--imagens", nargs="+", help="tempos SIMULADOS (s) a desenhar; 'fim' = resumo")
+    p.add_argument("--gravacao", help="pasta do gravar_cooja.py (janela do Cooja)")
+    p.add_argument("--wireshark", help="pasta do gravar_wireshark.py (um PNG por fase)")
     p.add_argument("--video", help="ficheiro MP4 de saida (precisa do ffmpeg)")
     p.add_argument("--saida", default="animacao/saida", help="pasta das imagens")
     a = p.parse_args()
 
-    anim = Animacao(a.corrida, a.mapa)
+    anim = Animacao(a.corrida, a.mapa, a.gravacao, a.wireshark)
     rel = anim.relogio
     print(f"video: {rel.duracao:.0f} s; fogo de {anim.fogo['inicio_s']:.0f} s a "
           f"{anim.fogo['fim_s']:.0f} s simulados; fogo chega as casas aos {anim.t_casas:.0f} s")

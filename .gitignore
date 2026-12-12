@@ -3,10 +3,12 @@ build/
 *.testlog
 COOJA.log
 results/raw/
+results/experiencias.log
 sim/topologias/cache-terreno/
 __pycache__/
 # videos (gravacao do Cooja e animacao gerada)
 *.mp4
+!animacao/demonstracao.mp4
 animacao/saida/
 # notas de trabalho locais
 docs/
