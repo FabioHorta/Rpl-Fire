@@ -27,11 +27,16 @@ rpl-fire/
 │   ├── gen_csc.py       gera as simulações do Cooja (.csc)
 │   ├── experiencias.py  corre todas as experiências, com várias sementes
 │   ├── scripts/         scripts do Cooja (frente de fogo, cenários, validações)
-│   ├── topologias/      posições dos nós dos cenários de reparação
+│   ├── topologias/      posições dos nós; covilha.py e terreno.py geram a
+│   │                    topologia da Covilhã (relevo real e OpenStreetMap);
+│   │                    rede.py calcula os saltos até à raiz
 │   ├── demo.csc         simulação da demonstração
 │   └── *.csc            validações e cenários (ver "Simulações")
 ├── analise/
-│   └── analisar.py      lê os logs e gera os gráficos e as tabelas
+│   ├── analisar.py      lê os logs e gera os gráficos e as tabelas
+│   └── logs.py          leitor dos logs (usado pela análise e pela animação)
+├── animacao/
+│   └── animar.py        vídeo da demonstração, a partir do log de uma corrida
 └── results/
     ├── raw/             logs das corridas (não versionados; gerados por experiencias.py)
     ├── figuras/         gráficos para o póster (PNG e PDF)
@@ -196,6 +201,8 @@ escolher a velocidade (20X é bom para ver) e Start.
 |---|---|
 | `demo.csc` | **demonstração**: 20 sensores numa encosta (a raiz no cimo), nevoeiro em 2 sensores aos 150 s, frente de fogo a partir dos 180 s |
 | `fogo-serra.csc` | a mesma frente de fogo, sem nevoeiro |
+| `demo-covilha.csc` | Covilhã: relevo real e ligações DGRM, 25 sensores e pontes até à raiz na orla da cidade |
+| `demo-covilha-redundante.csc` | a mesma, com um corredor de pontes por grupo de sensores |
 | `valfusao.csc` | fusão de sensores: nevoeiro sem alarme, fogo com alarme |
 | `val3.csc`, `val4a.csc`, `val4b.csc`, `val4c.csc`, `val5a.csc` | validações de cada passo do desenvolvimento |
 | `cenario-A.csc` | A: o pai de um sensor morre |
