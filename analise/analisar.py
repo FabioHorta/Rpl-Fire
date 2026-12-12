@@ -19,6 +19,7 @@ Linhas dos logs usadas (escritas pelos scripts do Cooja em sim/scripts/):
 Uso (a partir de examples/rpl-fire):
     python3 analise/analisar.py
 """
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -27,6 +28,9 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 import logs
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
+from experiencias import EXPERIENCIAS, REPARACAO_S   # noqa: E402
 
 PROJETO = Path(__file__).resolve().parent.parent
 RAW = PROJETO / "results" / "raw"
@@ -261,7 +265,7 @@ def fig_controlo():
     """Mensagens de controlo RPL ao longo do tempo: referencia, fogo, reparacao."""
     paineis = [("ref-ns-mrhof", "Sem fogo (referência)"),
                ("fogo-ns-mrhof", "Frente de fogo"),
-               ("repair-ns-mrhof", "Reparação global aos 300 s")]
+               ("repair-ns-mrhof", f"Reparação global aos {REPARACAO_S} s")]
     paineis = [(e, t) for e, t in paineis if any((RAW / e).glob("s*/COOJA.testlog"))]
     if not paineis:
         return
@@ -319,7 +323,7 @@ def fig_reconv(tabelas):
 # ---------------------------------------------------------------- tabelas
 def tabela_cenarios():
     linhas = []
-    for e in ["cenA", "cenB", "cenD", "cenD-sair60", "cenE-ns", "cenE-st"]:
+    for e in [n for n in EXPERIENCIAS if n.startswith("cen") and not n.startswith("cenC")]:
         cen = ler_chave(e, "CENARIO")
         if cen.empty:
             continue
@@ -335,7 +339,7 @@ def tabela_cenarios():
                     d[col + "_media"] = al[col].mean()
                     d[col + "_desvio"] = al[col].std()
         linhas.append(d)
-    for e in ["cenC-ns-mrhof", "cenC-ns-of0", "cenC-st-mrhof", "cenC-st-of0fixo"]:
+    for e in [n for n in EXPERIENCIAS if n.startswith("cenC")]:
         es = ler_chave(e, "ESCOLHA")
         if es.empty:
             continue
@@ -348,6 +352,10 @@ def tabela_cenarios():
 
 
 def main():
+    # um nome mudado em experiencias.py nao pode desaparecer das figuras em silencio
+    em_falta = (set(CONFIGS) | {"ref-ns-mrhof", "repair-ns-mrhof"}) - set(EXPERIENCIAS)
+    if em_falta:
+        sys.exit(f"nomes que ja nao existem em experiencias.py: {em_falta}")
     tabelas = {c: ler_fogo(c) for c in existentes()}
     print(f"experiencias de fogo com dados: {', '.join(tabelas) or 'nenhuma'}")
     RES.mkdir(parents=True, exist_ok=True)

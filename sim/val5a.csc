@@ -295,9 +295,21 @@ $(MAKE) -j$(CPUS) root-node.cooja TARGET=cooja</commands>
     org.contikios.cooja.plugins.ScriptRunner
     <plugin_config>
       <script>
+var S = 1000000;   
+var bad = 0;       
+
+
+function evento() {
+  if(!msg.startsWith("EV ")) { return null; }
+  log.log(time + " " + id + " " + msg + "\n");
+  var f = msg.split(" ");
+  if(f[1] == "BAD") { bad++; }
+  return f;
+}
+
 var DURACAO_US = 400000000;
 var nSensores = sim.getMotes().length - 1;
-var ntx = 0, nrx = 0, bad = 0;
+var ntx = 0, nrx = 0;
 var primeiraRx = {};
 var saltosDoNo = {};
 var histSaltos = {};
@@ -339,9 +351,8 @@ while(true) {
       log.testFailed();
     }
   }
-  if(!msg.startsWith("EV ")) { continue; }
-  log.log(time + " " + id + " " + msg + "\n");
-  var f = msg.split(" ");
+  var f = evento();
+  if(f === null) { continue; }
   if(f[1] == "TXD") {
     ntx++;
   } else if(id == 1 &amp;&amp; f[1] == "RXD") {
@@ -351,8 +362,6 @@ while(true) {
     saltosDoNo[no] = saltos;
   } else if(f[1] == "PARENT") {
     if(f[2] == "0") { delete pai[id]; } else { pai[id] = f[2]; }
-  } else if(f[1] == "BAD") {
-    bad++;
   }
 }
 </script>

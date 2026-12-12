@@ -32,15 +32,13 @@
 #include "net/netstack.h"
 #include "net/ipv6/simple-udp.h"
 #include "dev/serial-line.h"
+#include "rpl-fire.h"
 #include <stdio.h>
 #include <string.h>
 
 #include "sys/log.h"
 #define LOG_MODULE "App"
 #define LOG_LEVEL LOG_LEVEL_INFO
-
-#define UDP_CLIENT_PORT	8765
-#define UDP_SERVER_PORT	5678
 
 static struct simple_udp_connection udp_conn;
 
@@ -69,18 +67,18 @@ udp_rx_callback(struct simple_udp_connection *c,
   memcpy(buf, data, n);
   buf[n] = '\0';
 
-  /* Formato: "D|A <id> <seq> <temp_dC> <fumo_%> <humidade_%>" */
-  if(sscanf(buf, "%c %u %u %d %d %d", &type, &id, &seq, &temp, &smoke, &hum) != 6) {
+  /* Formato em rpl-fire.h */
+  if(sscanf(buf, MSG_MEDICAO_FMT, &type, &id, &seq, &temp, &smoke, &hum) != 6) {
     printf("EV BAD\n");
     return;
   }
 
-  if(type == 'D') {
+  if(type == MSG_LEITURA) {
     printf("EV RXD %u %u %u %d %d %d\n", id, seq, hops, temp, smoke, hum);
-  } else if(type == 'A') {
+  } else if(type == MSG_ALARME) {
     printf("EV RXA %u %u %u %d %d %d\n", id, seq, hops, temp, smoke, hum);
     /* ACK a todas as copias: o ACK anterior pode ter-se perdido */
-    snprintf(buf, sizeof(buf), "K %u", seq);
+    snprintf(buf, sizeof(buf), MSG_ACK_FMT, seq);
     simple_udp_sendto(&udp_conn, buf, strlen(buf), sender_addr);
     printf("EV TXK %u %u\n", id, seq);
   } else {

@@ -2,13 +2,12 @@
    Nevoeiro nos nos 6, 7 e 10: o sensor de fumo dispara (EV SMOKE), mas a
    fusao nao pode dar alarme. Fogo nos nos 12 e 20, e depois no no 7, que
    ja tem nevoeiro: a fusao tem de dar alarme e o ACK tem de voltar. */
-var DURACAO_US = 300000000;
+var DURACAO_US = 300 * S;
 var EVENTOS = [ [120000000, 6, "fog"], [120000000, 7, "fog"], [120000000, 10, "fog"],
                 [150000000, 12, "fire"], [180000000, 20, "fire"], [210000000, 7, "fire"] ];
 var proximo = 0;
 var comFogo = {}, comNevoeiro = {};
 var tFire = {}, tSmoke = {}, tDetect = {}, tAck = {};
-var bad = 0;
 TIMEOUT(310000);
 while(true) {
   YIELD();
@@ -38,9 +37,8 @@ while(true) {
     log.log("RESUMO bad=" + bad + "\n");
     if(ok) { log.testOK(); } else { log.testFailed(); }
   }
-  if(!msg.startsWith("EV ")) { continue; }
-  log.log(time + " " + id + " " + msg + "\n");
-  var f = msg.split(" ");
+  var f = evento();
+  if(f === null) { continue; }
   if(f[1] == "FIRE") {
     tFire[id] = time;
   } else if(f[1] == "SMOKE") {
@@ -49,7 +47,5 @@ while(true) {
     tDetect[id] = time;
   } else if(f[1] == "ACK") {
     tAck[id] = time;
-  } else if(f[1] == "BAD") {
-    bad++;
   }
 }

@@ -18,6 +18,7 @@ Uso (a partir de examples/rpl-fire):
     python3 sim/experiencias.py --so fogo-ns    # so as que comecam por "fogo-ns"
     python3 sim/experiencias.py --sementes 1 2  # so estas sementes
     python3 sim/experiencias.py --listar        # mostra as experiencias
+    python3 sim/experiencias.py --gerar         # volta a gerar os sim/*.csc
 """
 import argparse
 import os
@@ -35,12 +36,15 @@ SERRA = ["--layout", "serra", "--layout-seed", "1", "--rows", "4", "--cols", "5"
          "--spacing", "45", "--range", "60"]
 
 
-def fogo(fogo=1, repair=0, velocidade=0.5, arde=60, inicio=180):
+def fogo(fogo=1, repair=0, velocidade=0.5, arde=60, inicio=180, nevoeiro="", nevoeiro_s=0):
     return ["--script", "sim/scripts/fogo.js",
             "--param", f"FOGO={fogo}", "--param", f"REPAIR_S={repair}",
             "--param", f"VELOCIDADE={velocidade}", "--param", f"ARDE_S={arde}",
             "--param", f"INICIO_S={inicio}",
-            "--param", "NEVOEIRO=", "--param", "NEVOEIRO_S=0"]
+            "--param", f"NEVOEIRO={nevoeiro}", "--param", f"NEVOEIRO_S={nevoeiro_s}"]
+
+
+REPARACAO_S = 300          # instante da reparacao global (experiencia repair-*)
 
 
 def reparacao(cenario):
@@ -67,8 +71,8 @@ EXPERIENCIAS = {
     "fogo-ns-sair60":   ("frente de fogo, non-storing, sai da DAG 60 s depois de perder o pai",
                          SERRA + ["--rx-ratio", "0.8", "--make-args", "SAIR=60"] + fogo()),
     # F: reparacao global sem fogo
-    "repair-ns-mrhof":  ("reparacao global aos 300 s, sem fogo, non-storing",
-                         SERRA + ["--rx-ratio", "0.8"] + fogo(fogo=0, repair=300)),
+    "repair-ns-mrhof":  (f"reparacao global aos {REPARACAO_S} s, sem fogo, non-storing",
+                         SERRA + ["--rx-ratio", "0.8"] + fogo(fogo=0, repair=REPARACAO_S)),
     # Cenarios de reparacao na topologia em losango
     "cenA":             ("A: o pai morre", reparacao("A")),
     "cenB":             ("B: a ligacao ao pai parte-se", reparacao("B")),
@@ -88,6 +92,56 @@ EXPERIENCIAS = {
 }
 
 
+# grelha 4x5 das validacoes
+GRELHA = ["--rows", "4", "--cols", "5"]
+
+
+def covilha(variante):
+    topologia = f"sim/topologias/{variante}"
+    return (["--layout", "ficheiro", "--positions", f"{topologia}.txt",
+             "--links", f"{topologia}-ligacoes.txt"]
+            + fogo(velocidade=0.3, nevoeiro="9,12", nevoeiro_s=150))
+
+
+def cenario_c(variante, make_args=""):
+    return (f"rpl-fire cenario C ({variante})",
+            ESCOLHA + (["--make-args", make_args] if make_args else []))
+
+
+# Simulacoes guardadas em sim/*.csc, para abrir no Cooja:
+# ficheiro -> (titulo, argumentos do gen_csc.py). "--gerar" volta a cria-las.
+# (val3, val4a e val4b foram escritas a mao e nao estao aqui.)
+SIMULACOES = {
+    "demo":            ("rpl-fire DEMO: frente de fogo na serra",
+                        SERRA + fogo(nevoeiro="7,11", nevoeiro_s=150)),
+    "fogo-serra":      ("rpl-fire frente de fogo (serra)", SERRA + fogo()),
+    "demo-covilha":             ("rpl-fire covilha", covilha("covilha")),
+    "demo-covilha-redundante":  ("rpl-fire covilha-redundante", covilha("covilha-redundante")),
+    "cenario-A":       ("rpl-fire cenario A", reparacao("A")),
+    "cenario-B":       ("rpl-fire cenario B", reparacao("B")),
+    "cenario-D":       ("rpl-fire cenario D", reparacao("D")),
+    "cenario-E":       ("rpl-fire cenario E", reparacao("E")),
+    "cenario-E-storing": ("rpl-fire cenario E (storing)",
+                          reparacao("E") + ["--make-args", "MOP=storing"]),
+    "cenario-C-lite-mrhof":      cenario_c("lite-mrhof"),
+    "cenario-C-lite-of0":        cenario_c("lite-of0", "OF=of0"),
+    "cenario-C-storing-mrhof":   cenario_c("storing-mrhof", "MOP=storing"),
+    "cenario-C-storing-of0fixo": cenario_c("storing-of0fixo", "MOP=storing OF=of0fixo"),
+    "val4c":     ("rpl-fire validacao passo 4c (alarme e ACK)",
+                  GRELHA + ["--script", "sim/scripts/val4c.js"]),
+    "val5a":     ("rpl-fire validacao passo 5a (20 sensores)",
+                  GRELHA + ["--script", "sim/scripts/val5a.js"]),
+    "valfusao":  ("rpl-fire fusao de sensores (fogo vs nevoeiro)",
+                  GRELHA + ["--script", "sim/scripts/valfusao.js"]),
+}
+
+
+def gerar_csc(args, titulo, saida, semente=1):
+    subprocess.run([sys.executable, "sim/gen_csc.py", *args, "--seed", str(semente),
+                    "--title", titulo, "--out", str(saida)],
+                   cwd=PROJETO, check=True, stdout=subprocess.DEVNULL)
+
+
 def correr(nome, args, semente):
     pasta = RAW / nome / f"s{semente}"
     if (pasta / "COOJA.testlog").exists():
@@ -96,9 +150,7 @@ def correr(nome, args, semente):
     pasta.mkdir(parents=True, exist_ok=True)
     os.chmod(pasta, 0o777)
     csc = pasta / "sim.csc"
-    subprocess.run([sys.executable, "sim/gen_csc.py", *args, "--seed", str(semente),
-                    "--title", f"{nome} s{semente}", "--out", str(csc)],
-                   cwd=PROJETO, check=True, stdout=subprocess.DEVNULL)
+    gerar_csc(args, f"{nome} s{semente}", csc, semente)
     dentro = "/home/user/contiki-ng/" + str(pasta.relative_to(CONTIKI))
     cmd = ["docker", "run", "--rm",
            "--mount", f"type=bind,source={CONTIKI},destination=/home/user/contiki-ng",
@@ -127,7 +179,15 @@ def main():
     p.add_argument("--sementes", type=int, nargs="+", default=[1, 2, 3, 4, 5])
     p.add_argument("--so", default="", help="so as experiencias cujo nome comeca por isto")
     p.add_argument("--listar", action="store_true")
+    p.add_argument("--gerar", action="store_true",
+                   help="volta a gerar os sim/*.csc da tabela SIMULACOES (nao corre nada)")
     a = p.parse_args()
+
+    if a.gerar:
+        for nome, (titulo, args) in SIMULACOES.items():
+            gerar_csc(args, titulo, PROJETO / "sim" / f"{nome}.csc")
+        print(f"{len(SIMULACOES)} simulacoes geradas em sim/")
+        return
 
     escolhidas = {n: e for n, e in EXPERIENCIAS.items() if n.startswith(a.so)}
     if a.listar or not escolhidas:

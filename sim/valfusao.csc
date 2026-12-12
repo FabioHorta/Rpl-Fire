@@ -295,13 +295,24 @@ $(MAKE) -j$(CPUS) root-node.cooja TARGET=cooja</commands>
     org.contikios.cooja.plugins.ScriptRunner
     <plugin_config>
       <script>
-var DURACAO_US = 300000000;
+var S = 1000000;   
+var bad = 0;       
+
+
+function evento() {
+  if(!msg.startsWith("EV ")) { return null; }
+  log.log(time + " " + id + " " + msg + "\n");
+  var f = msg.split(" ");
+  if(f[1] == "BAD") { bad++; }
+  return f;
+}
+
+var DURACAO_US = 300 * S;
 var EVENTOS = [ [120000000, 6, "fog"], [120000000, 7, "fog"], [120000000, 10, "fog"],
                 [150000000, 12, "fire"], [180000000, 20, "fire"], [210000000, 7, "fire"] ];
 var proximo = 0;
 var comFogo = {}, comNevoeiro = {};
 var tFire = {}, tSmoke = {}, tDetect = {}, tAck = {};
-var bad = 0;
 TIMEOUT(310000);
 while(true) {
   YIELD();
@@ -331,9 +342,8 @@ while(true) {
     log.log("RESUMO bad=" + bad + "\n");
     if(ok) { log.testOK(); } else { log.testFailed(); }
   }
-  if(!msg.startsWith("EV ")) { continue; }
-  log.log(time + " " + id + " " + msg + "\n");
-  var f = msg.split(" ");
+  var f = evento();
+  if(f === null) { continue; }
   if(f[1] == "FIRE") {
     tFire[id] = time;
   } else if(f[1] == "SMOKE") {
@@ -342,8 +352,6 @@ while(true) {
     tDetect[id] = time;
   } else if(f[1] == "ACK") {
     tAck[id] = time;
-  } else if(f[1] == "BAD") {
-    bad++;
   }
 }
 </script>

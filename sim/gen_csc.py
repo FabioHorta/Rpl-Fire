@@ -302,15 +302,16 @@ def main():
     p.add_argument("--out", required=True, help="ficheiro .csc a gerar")
     a = p.parse_args()
 
-    script = fill_params(Path(a.script).read_text(), a.param)
+    comum = Path(__file__).resolve().parent / "scripts" / "comum.js"
+    script = fill_params(comum.read_text() + Path(a.script).read_text(), a.param)
     # O Cooja retira os comentários /* */ com uma expressao regular recursiva
     # que rebenta a pilha (StackOverflowError) com comentarios longos; por
     # isso retiramo-los aqui. O ficheiro .js continua comentado.
     script = re.sub(r"/\*.*?\*/", "", script, flags=re.S)
     # O parser do Cooja apaga tudo depois de "//" numa linha
-    for n, line in enumerate(script.splitlines(), 1):
+    for line in script.splitlines():
         if "//" in line:
-            sys.exit(f"{a.script}:{n}: o Cooja nao aceita '//'; use /* */")
+            sys.exit(f"{a.script} (ou comum.js): o Cooja nao aceita '//', use /* */: {line.strip()}")
 
     # Disposicao dos nos; na serra, repete ate todos terem caminho ate a raiz
     if a.links and a.layout != "ficheiro":

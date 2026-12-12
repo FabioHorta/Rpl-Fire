@@ -32,7 +32,6 @@ var INICIO_S = {{INICIO_S}};
 var NEVOEIRO = [{{NEVOEIRO}}];
 var NEVOEIRO_S = {{NEVOEIRO_S}};
 var FOLGA_S = 30;
-var S = 1000000;
 
 TIMEOUT(10800000);   /* 3 h simuladas: a frente lenta na Covilha demora ~1 h 40 */
 
@@ -80,7 +79,6 @@ var saltos = {}, tentativas = {};
 var pai = {};
 var orfaos = {};
 var reconv = [];
-var bad = 0;
 var repairFeito = false;
 var ctrl = {};
 function conta(tipo) {
@@ -187,9 +185,8 @@ while(true) {
     }
   }
 
-  if(!msg.startsWith("EV ")) { continue; }
-  log.log(time + " " + id + " " + msg + "\n");
-  var c = msg.split(" ");
+  var c = evento();
+  if(c === null) { continue; }
   if(c[1] == "DETECT") {
     tDetect[id] = time;
   } else if(id == 1 && c[1] == "RXA") {
@@ -207,7 +204,5 @@ while(true) {
               + " dt_s=" + dt.toFixed(1) + "\n");
       delete orfaos[id];
     }
-  } else if(c[1] == "BAD") {
-    bad++;
   }
 }

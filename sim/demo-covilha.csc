@@ -3393,6 +3393,18 @@ $(MAKE) -j$(CPUS) root-node.cooja TARGET=cooja</commands>
     org.contikios.cooja.plugins.ScriptRunner
     <plugin_config>
       <script>
+var S = 1000000;   
+var bad = 0;       
+
+
+function evento() {
+  if(!msg.startsWith("EV ")) { return null; }
+  log.log(time + " " + id + " " + msg + "\n");
+  var f = msg.split(" ");
+  if(f[1] == "BAD") { bad++; }
+  return f;
+}
+
 var FOGO = 1;
 var REPAIR_S = 0;
 var VELOCIDADE = 0.3;
@@ -3401,7 +3413,6 @@ var INICIO_S = 180;
 var NEVOEIRO = [9,12];
 var NEVOEIRO_S = 150;
 var FOLGA_S = 30;
-var S = 1000000;
 
 TIMEOUT(10800000);   
 
@@ -3449,7 +3460,6 @@ var saltos = {}, tentativas = {};
 var pai = {};
 var orfaos = {};
 var reconv = [];
-var bad = 0;
 var repairFeito = false;
 var ctrl = {};
 function conta(tipo) {
@@ -3555,9 +3565,8 @@ while(true) {
     }
   }
 
-  if(!msg.startsWith("EV ")) { continue; }
-  log.log(time + " " + id + " " + msg + "\n");
-  var c = msg.split(" ");
+  var c = evento();
+  if(c === null) { continue; }
   if(c[1] == "DETECT") {
     tDetect[id] = time;
   } else if(id == 1 &amp;&amp; c[1] == "RXA") {
@@ -3575,8 +3584,6 @@ while(true) {
               + " dt_s=" + dt.toFixed(1) + "\n");
       delete orfaos[id];
     }
-  } else if(c[1] == "BAD") {
-    bad++;
   }
 }
 </script>

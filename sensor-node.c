@@ -6,15 +6,13 @@
 #include "sys/node-id.h"
 #include "dev/serial-line.h"
 #include "net/ipv6/uip-ds6-route.h"
+#include "rpl-fire.h"
 #include <stdio.h>
 #include <string.h>
 
 #include "sys/log.h"
 #define LOG_MODULE "App"
 #define LOG_LEVEL LOG_LEVEL_INFO
-
-#define UDP_CLIENT_PORT	8765
-#define UDP_SERVER_PORT	5678
 
 /* Intervalo entre leituras periodicas */
 #define READING_INTERVAL  (30 * CLOCK_SECOND)
@@ -192,7 +190,7 @@ send_alarm(void)
 
   if(NETSTACK_ROUTING.node_is_reachable() &&
      NETSTACK_ROUTING.get_root_ipaddr(&dest_ipaddr)) {
-    snprintf(str, sizeof(str), "A %u %u %d %d %d", node_id, alarm_seq,
+    snprintf(str, sizeof(str), MSG_MEDICAO_FMT, MSG_ALARME, node_id, alarm_seq,
              alarm_reading.temp, alarm_reading.smoke, alarm_reading.hum);
     simple_udp_sendto(&udp_conn, str, strlen(str), &dest_ipaddr);
     alarm_attempts++;
@@ -231,8 +229,8 @@ udp_rx_callback(struct simple_udp_connection *c,
   memcpy(buf, data, n);
   buf[n] = '\0';
 
-  /* ACK do alarme: "K <seq>" */
-  if(sscanf(buf, "K %u", &seq) == 1 && alarm_pending && seq == alarm_seq) {
+  /* ACK do alarme */
+  if(sscanf(buf, MSG_ACK_FMT, &seq) == 1 && alarm_pending && seq == alarm_seq) {
     alarm_pending = 0;
     alarm_acked = 1;
     etimer_stop(&alarm_timer);
@@ -327,7 +325,7 @@ PROCESS_THREAD(udp_client_process, ev, data)
       if(NETSTACK_ROUTING.node_is_reachable() &&
           NETSTACK_ROUTING.get_root_ipaddr(&dest_ipaddr)) {
         read_sensors(&r);
-        snprintf(str, sizeof(str), "D %u %u %d %d %d", node_id, seq,
+        snprintf(str, sizeof(str), MSG_MEDICAO_FMT, MSG_LEITURA, node_id, seq,
                  r.temp, r.smoke, r.hum);
         simple_udp_sendto(&udp_conn, str, strlen(str), &dest_ipaddr);
         printf("EV TXD %u %d %d %d\n", seq, r.temp, r.smoke, r.hum);

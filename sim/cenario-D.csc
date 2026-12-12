@@ -124,32 +124,22 @@ $(MAKE) -j$(CPUS) root-node.cooja TARGET=cooja</commands>
   <plugin>
     org.contikios.cooja.plugins.ScriptRunner
     <plugin_config>
-      <script>/* Cenarios de reparacao do RPL na topologia em losango
-   (raiz 1, pais possiveis 2 e 3, sensor C = 4).
+      <script>
+var S = 1000000;   
+var bad = 0;       
 
-   A  O pai de C morre sem aviso (e removido).
-      Prova: C deteta a perda e escolhe o outro pai; as leituras continuam.
-   B  A ligacao de C ao pai parte-se, mas o pai continua vivo (C e afastado
-      para fora do alcance do pai e dentro do alcance do outro). Mais tarde,
-      C volta a posicao original.
-      Prova: C escolhe outro caminho; regista se volta ao pai antigo.
-   D  C fica isolado (fora do alcance de todos), deteta fogo nesse periodo e
-      depois volta ao alcance.
-      Prova: o alarme e retransmitido pela aplicacao (EV NOROUTE) e entregue
-      quando C se volta a ligar. Nota: no RPL Lite, as tentativas falhadas
-      deixam o ETX para os vizinhos acima do maximo do MRHOF (4) e essas
-      estatisticas continuam "frescas" (sem probing); C so se religa quando
-      sai da DAG, RPL_DELAY_BEFORE_LEAVING (5 min) depois de perder o pai.
-   E  Como B, mas o fogo e detetado logo a seguir a quebra da ligacao.
-      Prova: quanto demora o ACK a voltar depois de C mudar de pai (em
-      non-storing a raiz precisa de um DAO novo para a rota descendente).
-      Correr com MOP=storing para comparar.
 
-   Parametro: CENARIO = "A", "B", "D" ou "E". */
+function evento() {
+  if(!msg.startsWith("EV ")) { return null; }
+  log.log(time + " " + id + " " + msg + "\n");
+  var f = msg.split(" ");
+  if(f[1] == "BAD") { bad++; }
+  return f;
+}
+
 var CENARIO = "D";
 var C = 4;
-var T_EVENTO = 200 * 1000000;
-var S = 1000000;
+var T_EVENTO = 200 * S;
 var T_VOLTA = T_EVENTO + 120 * S;
 var T_FIM = (CENARIO == "D" ? 760 : 420) * S;
 TIMEOUT(800000);
@@ -165,15 +155,15 @@ var paiAntigo = -1, outro = -1;
 var feito = {};
 var tPerdeu = -1, tNovoPai = -1, novoPai = -1;
 var tLeituraDepois = -1, tDetect = -1, tRxa = -1, tAck = -1, tentativas = -1;
-var noroute = 0, bad = 0;
+var noroute = 0;
 var tReligou = -1;
 
 while(true) {
   YIELD();
 
-  /* O evento do cenario, aos 200 s (com a rede ja convergida) */
+  
   if(CENARIO == "E" &amp;&amp; !feito.fogo &amp;&amp; time &gt;= T_EVENTO - 16 * S) {
-    /* fogo 16 s antes da quebra: a detecao (cerca de 17 s) cai logo a seguir */
+    
     write(sim.getMoteWithID(C), "fire");
     log.log(time + " SCRIPT fire -&gt; " + C + "\n");
     feito.fogo = true;
@@ -186,7 +176,7 @@ while(true) {
       sim.removeMote(sim.getMoteWithID(paiAntigo));
       log.log(time + " SCRIPT removido " + paiAntigo + "\n");
     } else if(CENARIO == "B" || CENARIO == "E") {
-      /* para o lado do outro pai: fora do alcance do pai antigo */
+      
       mover(C, 75, (outro == 2) ? 45 : -45);
     } else if(CENARIO == "D") {
       mover(C, 300, 300);
@@ -203,7 +193,7 @@ while(true) {
     feito.volta = true;
   }
 
-  /* Resultado */
+  
   if(time &gt;= T_FIM) {
     log.log("CENARIO " + CENARIO + " pai_antigo=" + paiAntigo + " novo_pai=" + novoPai
             + " perda_detetada_s=" + (tPerdeu &gt; 0 ? seg(tPerdeu - T_EVENTO) : "-")
@@ -231,9 +221,8 @@ while(true) {
     if(ok) { log.testOK(); } else { log.testFailed(); }
   }
 
-  if(!msg.startsWith("EV ")) { continue; }
-  log.log(time + " " + id + " " + msg + "\n");
-  var f = msg.split(" ");
+  var f = evento();
+  if(f === null) { continue; }
   if(id == C &amp;&amp; f[1] == "PARENT") {
     pai[C] = f[2];
     if(feito.volta &amp;&amp; f[2] != "0" &amp;&amp; tReligou &lt; 0) { tReligou = time; }
@@ -258,8 +247,6 @@ while(true) {
     tentativas = f[3];
   } else if(id == C &amp;&amp; f[1] == "NOROUTE") {
     noroute++;
-  } else if(f[1] == "BAD") {
-    bad++;
   }
 }
 </script>

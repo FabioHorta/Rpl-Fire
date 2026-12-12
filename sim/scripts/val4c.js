@@ -3,11 +3,11 @@
    distancias diferentes da raiz: no 4 (1 salto), no 12 (3 saltos) e
    no 20 (5 saltos). Cada alarme tem de chegar a raiz e o ACK tem de
    voltar ao sensor. Mede a latencia detecao -> raiz e detecao -> ACK. */
-var DURACAO_US = 300000000;
+var DURACAO_US = 300 * S;
 var FOGOS = [ [150000000, 4], [180000000, 12], [210000000, 20] ];
 var proximoFogo = 0;
 var tDetect = {}, tRxRaiz = {}, tAck = {}, tentativas = {}, saltos = {};
-var bad = 0, erros = 0;
+var erros = 0;
 TIMEOUT(310000);
 while(true) {
   YIELD();
@@ -30,9 +30,8 @@ while(true) {
     log.log("RESUMO bad=" + bad + " erros=" + erros + "\n");
     if(ok) { log.testOK(); } else { log.testFailed(); }
   }
-  if(!msg.startsWith("EV ")) { continue; }
-  log.log(time + " " + id + " " + msg + "\n");
-  var f = msg.split(" ");
+  var f = evento();
+  if(f === null) { continue; }
   if(f[1] == "DETECT") {
     tDetect[id] = time;
   } else if(id == 1 && f[1] == "RXA") {
@@ -42,7 +41,5 @@ while(true) {
     if(id in tAck) { erros++; }
     tAck[id] = time;
     tentativas[id] = f[3];
-  } else if(f[1] == "BAD") {
-    bad++;
   }
 }

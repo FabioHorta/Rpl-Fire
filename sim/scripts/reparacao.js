@@ -22,8 +22,7 @@
    Parametro: CENARIO = "A", "B", "D" ou "E". */
 var CENARIO = "{{CENARIO}}";
 var C = 4;
-var T_EVENTO = 200 * 1000000;
-var S = 1000000;
+var T_EVENTO = 200 * S;
 var T_VOLTA = T_EVENTO + 120 * S;
 var T_FIM = (CENARIO == "D" ? 760 : 420) * S;
 TIMEOUT(800000);
@@ -39,7 +38,7 @@ var paiAntigo = -1, outro = -1;
 var feito = {};
 var tPerdeu = -1, tNovoPai = -1, novoPai = -1;
 var tLeituraDepois = -1, tDetect = -1, tRxa = -1, tAck = -1, tentativas = -1;
-var noroute = 0, bad = 0;
+var noroute = 0;
 var tReligou = -1;
 
 while(true) {
@@ -105,9 +104,8 @@ while(true) {
     if(ok) { log.testOK(); } else { log.testFailed(); }
   }
 
-  if(!msg.startsWith("EV ")) { continue; }
-  log.log(time + " " + id + " " + msg + "\n");
-  var f = msg.split(" ");
+  var f = evento();
+  if(f === null) { continue; }
   if(id == C && f[1] == "PARENT") {
     pai[C] = f[2];
     if(feito.volta && f[2] != "0" && tReligou < 0) { tReligou = time; }
@@ -132,7 +130,5 @@ while(true) {
     tentativas = f[3];
   } else if(id == C && f[1] == "NOROUTE") {
     noroute++;
-  } else if(f[1] == "BAD") {
-    bad++;
   }
 }
